@@ -64,6 +64,9 @@ describe('OAuth M2M token routes', () => {
     // The token validates against the emulator's signing key (the one served at JWKS).
     const claims = jwt.verify(body.access_token);
     expect(claims.sub).toBe('client_billing');
+    // Production's M2M tokens carry `client_id` equal to `sub`; a service accepting only
+    // M2M tokens tells them from user tokens (where `sub` is the user) by that equality.
+    expect(claims.client_id).toBe('client_billing');
     expect(claims.aud).toBe('client_billing');
     expect(claims.iss).toBe('http://localhost:0');
     // Space-delimited `scope` string, not a `scp` array — what production emits and what

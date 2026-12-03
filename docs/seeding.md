@@ -404,14 +404,15 @@ The `access_token` is an RS256 JWT signed with the same key the emulator publish
 `GET /sso/jwks/:client_id` (and `GET /oauth2/jwks`), so a consumer validating with JWKS — e.g.
 `jose` — verifies it with no emulator-specific shims. Its claims:
 
-| Claim    | Value                                                  |
-| -------- | ------------------------------------------------------ |
-| `iss`    | the emulator base URL (e.g. `http://localhost:4100`)   |
-| `aud`    | the app's `audience` if set, otherwise the `client_id` |
-| `sub`    | the requesting `client_id`                             |
-| `jti`    | a unique token identifier (ULID)                       |
-| `scope`  | granted scopes, space-delimited                        |
-| `org_id` | the application's owning organization                  |
+| Claim       | Value                                                  |
+| ----------- | ------------------------------------------------------ |
+| `iss`       | the emulator base URL (e.g. `http://localhost:4100`)   |
+| `aud`       | the app's `audience` if set, otherwise the `client_id` |
+| `sub`       | the requesting `client_id`                             |
+| `client_id` | the requesting `client_id`, equal to `sub`             |
+| `jti`       | a unique token identifier (ULID)                       |
+| `scope`     | granted scopes, space-delimited                        |
+| `org_id`    | the application's owning organization                  |
 
 The claim set mirrors a production M2M token, because the SDKs parse it: scopes are a
 space-delimited `scope` **string** (not an array, and not `scp`), and `jti` is always present —
