@@ -3,6 +3,10 @@ import { createServer, type ApiKeyMap } from '../../core/index.js';
 import { workosPlugin } from '../index.js';
 import { getWorkOSStore } from '../store.js';
 import type { Store } from '../../core/index.js';
+import { wrongTotpCode } from '../totp.test-utils.js';
+
+// A code neither the fixture's TOTP secret produces now nor a test stores on its challenge.
+const wrong = () => wrongTotpCode('JBSWY3DPEHPK3PXP', ['111111', '123456']);
 
 const apiKeys: ApiKeyMap = { sk_test_mfa: { environment: 'test' } };
 const headers = { Authorization: 'Bearer sk_test_mfa', 'Content-Type': 'application/json' };
@@ -100,7 +104,7 @@ describe('Auth challenge routes', () => {
     const { factor } = seedUserWithFactor();
     const challenge = insertChallenge(factor, '111111');
 
-    const res = await verify(challenge.id, '000000');
+    const res = await verify(challenge.id, wrong());
     expect(res.status).toBe(201);
     expect(await json(res)).toMatchObject({ valid: false, challenge: { id: challenge.id } });
   });
@@ -123,7 +127,7 @@ describe('Auth challenge routes', () => {
     expect((await json(await verify(challenge.id, '123456'))).valid).toBe(true);
 
     // Right code or wrong, the challenge is spent: already-verified is checked before the code.
-    for (const code of ['123456', '000000']) {
+    for (const code of ['123456', wrong()]) {
       const res = await verify(challenge.id, code);
       expect(res.status, code).toBe(422);
       expect(await json(res)).toEqual({
@@ -138,7 +142,7 @@ describe('Auth challenge routes', () => {
     const challenge = insertChallenge(factor, '123456');
 
     for (let attempt = 1; attempt <= 3; attempt++) {
-      const res = await verify(challenge.id, '000000');
+      const res = await verify(challenge.id, wrong());
       expect(res.status, `attempt ${attempt}`).toBe(201);
       expect((await json(res)).valid, `attempt ${attempt}`).toBe(false);
     }
@@ -159,7 +163,7 @@ describe('Auth challenge routes', () => {
     const { factor } = seedUserWithFactor();
     const challenge = insertChallenge(factor, '123456');
 
-    const results = await Promise.all(Array.from({ length: 4 }, () => verify(challenge.id, '000000')));
+    const results = await Promise.all(Array.from({ length: 4 }, () => verify(challenge.id, wrong())));
     const statuses = results.map((r) => r.status).sort();
     expect(statuses).toEqual([201, 201, 201, 400]);
     expect(getWorkOSStore(store).authChallenges.get(challenge.id)!.attempts).toBe(3);
@@ -171,7 +175,7 @@ describe('Auth challenge routes', () => {
     ws.authFactors.update(factor.id, { last_verified_at: null });
     const challenge = insertChallenge(factor, '123456');
 
-    await verify(challenge.id, '000000');
+    await verify(challenge.id, wrong());
     expect(ws.authFactors.get(factor.id)!.last_verified_at).toBeNull();
 
     await verify(challenge.id, '123456');

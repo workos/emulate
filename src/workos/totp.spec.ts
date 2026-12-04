@@ -8,6 +8,7 @@ import { createServer, type ApiKeyMap } from '../core/index.js';
 import { workosPlugin } from './index.js';
 import { getWorkOSStore } from './store.js';
 import { totpCode, totpCodeMatches, TOTP_STEP_SECONDS } from './helpers.js';
+import { wrongTotpCode } from './totp.test-utils.js';
 
 // RFC 6238 appendix B: the SHA-1 secret "12345678901234567890" (Base32 below) gives 94287082 at
 // T = 59 s and 07081804 at T = 1111111109 s; six digits keep the last six.
@@ -57,7 +58,7 @@ describe('TOTP verification on the routes', () => {
     const wrong = await json(
       await req(`/auth/challenges/${challenge.id}/verify`, {
         method: 'POST',
-        body: JSON.stringify({ code: '000000' }),
+        body: JSON.stringify({ code: wrongTotpCode(factor.totp.secret) }),
       }),
     );
     expect(wrong.valid).toBe(false);
