@@ -356,11 +356,18 @@ describe('Auth routes', () => {
         grant_type: 'urn:workos:oauth:grant-type:email-verification:code',
         code: '123456',
       });
-      expect(missing.status).toBe(400);
-      expect(await json(missing)).toEqual({
-        error: 'invalid_request',
-        error_description: 'code and pending_authentication_token are required.',
-      });
+      const expected = {
+        code: 'invalid_request_parameters',
+        message: 'Validation failed',
+        errors: [
+          {
+            code: 'pending_authentication_token_string_required',
+            message: 'Pending Authentication Token must be a non-empty string.',
+          },
+        ],
+      };
+      expect(missing.status).toBe(422);
+      expect(await json(missing)).toEqual(expected);
 
       // Production's request schema for this grant has no user_id, so a call that leaned on one
       // against the emulator would fail there: it is not read here either.
@@ -371,11 +378,8 @@ describe('Auth routes', () => {
         user_id: user.id,
         code: verification.code,
       });
-      expect(byId.status).toBe(400);
-      expect(await json(byId)).toEqual({
-        error: 'invalid_request',
-        error_description: 'code and pending_authentication_token are required.',
-      });
+      expect(byId.status).toBe(422);
+      expect(await json(byId)).toEqual(expected);
       expect((await json(await req(`/user_management/users/${user.id}`))).email_verified).toBe(false);
     });
 
@@ -1099,56 +1103,134 @@ describe('Auth routes', () => {
     });
   });
 
-  // The spec's authenticate 400 lists `invalid_request` among its {error, error_description}
-  // variants and never among its {code, message} ones, so a malformed request is OAuth-shaped
-  // whatever grant it names — including the grants whose credential failures are plain. That
-  // makes the envelope a property of the failure, not only of the grant.
-  it('fails a malformed request OAuth-style on every grant, plain-shaped ones included', async () => {
+  // Production validates the body with its ValidationWithErrorCodePipe before any grant runs: a
+  // missing or empty required field is a 422 naming every such field, in the order the grant's
+  // DTO declares them, and the Node SDK raises UnprocessableEntityException rather than
+  // OauthException. The base body goes first, so a missing grant_type is reported on its own.
+  describe('body validation', () => {
     const post = (payload: Record<string, unknown>) =>
       app.request('/user_management/authenticate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ client_id: 'client_test', client_secret: 'sk_test_auth', ...payload }),
       });
-
-    const noGrant = await post({ code: 'whatever' });
-    expect(noGrant.status).toBe(400);
-    expect(await json(noGrant)).toEqual({ error: 'invalid_request', error_description: 'grant_type is required.' });
-
-    const noCode = await post({
-      client_id: 'client_test',
-      client_secret: 'sk_test_auth',
-      grant_type: 'authorization_code',
+    const failed = (errors: Array<{ code: string; message: string }>) => ({
+      code: 'invalid_request_parameters',
+      message: 'Validation failed',
+      errors,
     });
-    expect(noCode.status).toBe(400);
-    expect(await json(noCode)).toEqual({ error: 'invalid_request', error_description: 'code is required.' });
-
-    // `password` renders its *credential* failure plain; a missing parameter is a different
-    // failure and the spec shapes it the other way.
-    const noPassword = await post({
-      client_id: 'client_test',
-      client_secret: 'sk_test_auth',
-      grant_type: 'password',
-      email: 'nobody@test.com',
+    const nonEmpty = (field: string, title: string) => ({
+      code: `${field}_string_required`,
+      message: `${title} must be a non-empty string.`,
     });
-    expect(noPassword.status).toBe(400);
-    expect(await json(noPassword)).toEqual({
-      error: 'invalid_request',
-      error_description: 'email and password are required.',
+
+    it('reports a missing grant_type as a missing string, before the grant fields', async () => {
+      for (const payload of [{ code: 'whatever' }, { grant_type: '', code: 'whatever' }, { grant_type: null }]) {
+        const res = await post(payload);
+        expect(res.status).toBe(422);
+        expect(await json(res)).toEqual(failed([nonEmpty('grant_type', 'Grant Type')]));
+      }
+    });
+
+    it('names every missing field of the grant, in its DTO order', async () => {
+      const cases: Array<[Record<string, unknown>, Array<{ code: string; message: string }>]> = [
+        [{ grant_type: 'authorization_code' }, [nonEmpty('code', 'Code')]],
+        [{ grant_type: 'password', email: 'nobody@test.com' }, [nonEmpty('password', 'Password')]],
+        [{ grant_type: 'password' }, [nonEmpty('email', 'Email'), nonEmpty('password', 'Password')]],
+        [
+          { grant_type: 'urn:workos:oauth:grant-type:mfa-totp' },
+          [
+            nonEmpty('code', 'Code'),
+            nonEmpty('authentication_challenge_id', 'Authentication Challenge Id'),
+            nonEmpty('pending_authentication_token', 'Pending Authentication Token'),
+          ],
+        ],
+        [
+          { grant_type: 'urn:workos:oauth:grant-type:organization-selection', organization_id: 'org_x' },
+          [nonEmpty('pending_authentication_token', 'Pending Authentication Token')],
+        ],
+        [
+          { grant_type: 'urn:workos:oauth:grant-type:magic-auth:code', email: 'nobody@test.com' },
+          [nonEmpty('code', 'Code')],
+        ],
+        [{ grant_type: 'urn:ietf:params:oauth:grant-type:device_code' }, [nonEmpty('device_code', 'Device Code')]],
+        // Unimplemented grants still validate their DTO first.
+        [
+          { grant_type: 'urn:workos:oauth:grant-type:email-completion' },
+          [nonEmpty('email', 'Email'), nonEmpty('email_completion_token', 'Email Completion Token')],
+        ],
+      ];
+      for (const [payload, errors] of cases) {
+        const res = await post(payload);
+        expect(res.status).toBe(422);
+        expect(await json(res)).toEqual(failed(errors));
+      }
+    });
+
+    it('reports a wrong type and an empty optional field the way class-validator does', async () => {
+      const wrongType = await post({ grant_type: 'password', email: 'nobody@test.com', password: 5 });
+      expect(await json(wrongType)).toEqual(
+        failed([{ code: 'password_string_required', message: 'Password must be a string.' }]),
+      );
+
+      const emptyOptional = await post({
+        grant_type: 'password',
+        email: 'nobody@test.com',
+        password: 'x',
+        invitation_token: '',
+      });
+      expect(await json(emptyOptional)).toEqual(failed([nonEmpty('invitation_token', 'Invitation Token')]));
+
+      // The base DTO's context fields are validated first, on their own.
+      const context = await post({ grant_type: 'password', ip_address: '' });
+      expect(await json(context)).toEqual(failed([nonEmpty('ip_address', 'Ip Address')]));
+    });
+
+    it('holds the password grant to a valid email, and Magic Auth to its own email error', async () => {
+      const malformed = await post({ grant_type: 'password', email: 'not-an-email', password: 'x' });
+      expect(malformed.status).toBe(422);
+      expect(await json(malformed)).toEqual(
+        failed([{ code: 'email_required', message: 'Email must be a valid email address.' }]),
+      );
+
+      // Magic Auth's DTO lists IsEmail first, so even an absent address reports as an invalid one,
+      // and none at all is checked once user_id names the user.
+      const missing = await post({ grant_type: 'urn:workos:oauth:grant-type:magic-auth:code', code: '123456' });
+      expect(await json(missing)).toEqual(
+        failed([{ code: 'email_required', message: 'Email must be a valid email address.' }]),
+      );
+      const byId = await post({
+        grant_type: 'urn:workos:oauth:grant-type:magic-auth:code',
+        code: '123456',
+        user_id: 'user_01HZZZZZZZZZZZZZZZZZZZZZZZ',
+      });
+      expect(byId.status).toBe(404);
+    });
+
+    it('leaves a missing refresh_token to the grant, as production does', async () => {
+      const res = await post({ grant_type: 'refresh_token' });
+      expect(res.status).toBe(400);
+      expect(await json(res)).toEqual({ error: 'invalid_request', error_description: 'Missing refresh token.' });
+      // An empty one is the DTO's to refuse.
+      expect(await json(await post({ grant_type: 'refresh_token', refresh_token: '' }))).toEqual(
+        failed([nonEmpty('refresh_token', 'Refresh Token')]),
+      );
     });
 
     // A grant production accepts but the emulator does not implement is the one failure left
-    // on this path, and it keeps the spec's code for this endpoint — `unsupported_grant_type`
-    // appears only under /sso/token.
-    const unimplemented = await post({
-      client_id: 'client_test',
-      client_secret: 'sk_test_auth',
-      grant_type: 'urn:workos:oauth:grant-type:email-completion',
-    });
-    expect(unimplemented.status).toBe(400);
-    expect(await json(unimplemented)).toEqual({
-      error: 'invalid_request',
-      error_description: 'The grant type is not supported: urn:workos:oauth:grant-type:email-completion',
+    // on this path once its body validates, and it keeps the spec's code for this endpoint —
+    // `unsupported_grant_type` appears only under /sso/token.
+    it('reports an unimplemented grant OAuth-style once its body validates', async () => {
+      const unimplemented = await post({
+        grant_type: 'urn:workos:oauth:grant-type:email-completion',
+        email: 'nobody@test.com',
+        email_completion_token: 'token',
+      });
+      expect(unimplemented.status).toBe(400);
+      expect(await json(unimplemented)).toEqual({
+        error: 'invalid_request',
+        error_description: 'The grant type is not supported: urn:workos:oauth:grant-type:email-completion',
+      });
     });
   });
 
@@ -1848,7 +1930,7 @@ describe('Auth routes', () => {
   // Every one of these paths type-asserted `email` and then lowercased it to resolve the account
   // case-insensitively, so a non-string arrived at `.toLowerCase()` and came back a 500 —
   // `server_error` in a consumer's suite reads as an emulator defect, not a malformed request.
-  it('rejects a non-string email with 400 on every grant that resolves one', async () => {
+  it('rejects a non-string email with the 422 production validates it with, on every grant that resolves one', async () => {
     const password = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1860,9 +1942,12 @@ describe('Auth routes', () => {
         password: 'whatever',
       }),
     });
-    expect(password.status).toBe(400);
-    expect((await json(password)).message).toBe('email must be a string');
+    expect(password.status).toBe(422);
+    expect((await json(password)).errors).toEqual([
+      { code: 'email_string_required', message: 'Email must be a string.' },
+    ]);
 
+    // Magic Auth's DTO checks IsEmail first, so a non-string is reported as an invalid address.
     const magic = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1874,13 +1959,16 @@ describe('Auth routes', () => {
         email: { not: 'a string' },
       }),
     });
-    expect(magic.status).toBe(400);
-    expect((await json(magic)).message).toBe('email must be a string');
+    expect(magic.status).toBe(422);
+    expect((await json(magic)).errors).toEqual([
+      { code: 'email_required', message: 'Email must be a valid email address.' },
+    ]);
   });
 
   // Creation trims before storing, so a read that skipped the trim could not find the account
-  // creation had just written under the same address.
-  it('trims a padded address on the paths that resolve one', async () => {
+  // creation had just written under the same address. The password grant is the exception:
+  // production's DTO runs validator.js's isEmail on the value as sent, and padding fails it.
+  it('trims a padded address on the paths that resolve one, except the grant production validates', async () => {
     const signup = await json(
       await req('/user_management/magic_auth', {
         method: 'POST',
@@ -1904,7 +1992,10 @@ describe('Auth routes', () => {
         password: 'correct-horse-battery',
       }),
     });
-    expect(password.status).toBe(200);
+    expect(password.status).toBe(422);
+    expect((await json(password)).errors).toEqual([
+      { code: 'email_required', message: 'Email must be a valid email address.' },
+    ]);
 
     const reset = await req('/user_management/password_reset', {
       method: 'POST',

@@ -30,6 +30,7 @@ import {
   formatAuthChallenge,
   acceptInvitation,
   findUserByEmail,
+  isEmailShaped,
   requireEmailString,
   emailsMatch,
   activeOrganizationsFor,
@@ -86,6 +87,131 @@ const INHERENTLY_CREDENTIALED_GRANT_TYPES: ReadonlySet<unknown> = new Set([
   'refresh_token',
   'urn:ietf:params:oauth:grant-type:device_code',
 ]);
+
+/** lodash's `startCase` for the snake_case names the DTOs use: `pending_authentication_token` → "Pending Authentication Token". */
+function startCase(field: string): string {
+  return field
+    .split('_')
+    .filter(Boolean)
+    .map((word) => word[0].toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
+/**
+ * One body field as production's authenticate DTOs declare it (userland-session-token.dto.ts):
+ * `IsStringWithErrorCode` and `IsNotEmptyWithErrorCode` on every field, `IsEmail` on an address,
+ * `IsOptional` where it may be left out. `emailFirst` marks the Magic Auth DTO, which lists
+ * `IsEmail` ahead of the other two, so a missing address there gets the email error instead;
+ * `requiredUnless` is its `ValidateIf`: no check at all once `user_id` names the user.
+ */
+interface AuthenticateField {
+  name: string;
+  required?: boolean;
+  email?: boolean;
+  emailFirst?: boolean;
+  requiredUnless?: string;
+}
+
+const AUTHENTICATE_BASE_FIELDS: AuthenticateField[] = [
+  { name: 'ip_address' },
+  { name: 'device_id' },
+  { name: 'user_agent' },
+  { name: 'client_secret' },
+  { name: 'signals_id' },
+];
+
+const AUTHENTICATE_GRANT_FIELDS: Record<string, AuthenticateField[]> = {
+  authorization_code: [
+    { name: 'code', required: true },
+    { name: 'invite_token' },
+    { name: 'invitation_token' },
+    { name: 'code_verifier' },
+    { name: 'pending_authentication_token' },
+    { name: 'signals_id' },
+  ],
+  password: [
+    { name: 'email', required: true, email: true },
+    { name: 'password', required: true },
+    { name: 'invite_token' },
+    { name: 'invitation_token' },
+    { name: 'radar_auth_attempt_id' },
+    { name: 'pending_authentication_token' },
+    { name: 'signals_id' },
+  ],
+  // `refresh_token` itself is optional to the DTO; its absence is the grant's own 400.
+  refresh_token: [{ name: 'refresh_token' }, { name: 'organization_id' }],
+  'urn:workos:oauth:grant-type:organization-selection': [
+    { name: 'organization_id', required: true },
+    { name: 'pending_authentication_token', required: true },
+  ],
+  'urn:workos:oauth:grant-type:email-verification:code': [
+    { name: 'code', required: true },
+    { name: 'pending_authentication_token', required: true },
+  ],
+  'urn:workos:oauth:grant-type:email-completion': [
+    { name: 'email', required: true, email: true },
+    { name: 'email_completion_token', required: true },
+    { name: 'signals_id' },
+  ],
+  'urn:workos:oauth:grant-type:magic-auth:code': [
+    { name: 'code', required: true },
+    { name: 'email', email: true, emailFirst: true, requiredUnless: 'user_id' },
+    { name: 'user_id' },
+    { name: 'link_authorization_code' },
+    { name: 'invite_token' },
+    { name: 'invitation_token' },
+    { name: 'radar_auth_attempt_id' },
+    { name: 'pending_authentication_token' },
+  ],
+  'urn:workos:oauth:grant-type:mfa-totp': [
+    { name: 'code', required: true },
+    { name: 'authentication_challenge_id', required: true },
+    { name: 'pending_authentication_token', required: true },
+  ],
+  'urn:workos:oauth:grant-type:radar-email-challenge:code': [
+    { name: 'code', required: true },
+    { name: 'radar_challenge_id', required: true },
+    { name: 'pending_authentication_token', required: true },
+  ],
+  'urn:workos:oauth:grant-type:radar-sms-challenge:code': [
+    { name: 'code', required: true },
+    { name: 'verification_id' },
+    { name: 'phone_number' },
+    { name: 'pending_authentication_token', required: true },
+  ],
+  'urn:ietf:params:oauth:grant-type:device_code': [{ name: 'device_code', required: true }],
+};
+
+/**
+ * Production's `ValidationWithErrorCodePipe` over one DTO: every failing field in declaration
+ * order, each reported by the first of its constraints to fail, as class-validator orders them.
+ * The pipe runs over the base body (grant_type and the optional context fields) and then over
+ * the grant's own DTO, so the base failures come back on their own.
+ */
+function validateAuthenticateFields(body: Record<string, unknown>, fields: AuthenticateField[]): void {
+  const errors: Array<{ code: string; message: string }> = [];
+  for (const field of fields) {
+    if (field.requiredUnless && body[field.requiredUnless]) continue;
+    const value = body[field.name];
+    const title = startCase(field.name);
+    const notEmpty = { code: `${field.name}_string_required`, message: `${title} must be a non-empty string.` };
+    const notString = { code: `${field.name}_string_required`, message: `${title} must be a string.` };
+    const notEmail = { code: `${field.name}_required`, message: `${title} must be a valid email address.` };
+    const required = field.required || field.requiredUnless !== undefined;
+    if (value === undefined || value === null) {
+      if (required) errors.push(field.emailFirst ? notEmail : notEmpty);
+    } else if (typeof value !== 'string') {
+      errors.push(field.emailFirst ? notEmail : notString);
+    } else if (value === '') {
+      errors.push(field.emailFirst ? notEmail : notEmpty);
+    } else if (field.email && !isEmailShaped(value)) {
+      errors.push(notEmail);
+    }
+  }
+  if (errors.length > 0) {
+    throw new WorkOSApiError(422, 'Validation failed', 'invalid_request_parameters', errors);
+  }
+}
 
 /**
  * The step that issued a pending_authentication_token, named as production names it. A token
@@ -910,8 +1036,13 @@ export function authRoutes(ctx: RouteContext): void {
     // variants and nowhere among its {code, message} ones. So the shape here is decided by the
     // *failure*, not only by the grant — a grant whose credential failures are plain
     // (`password`, Magic Auth) still reports a missing parameter OAuth-style.
-    if (!grantType) {
-      throw new OauthApiError(400, 'invalid_request', 'grant_type is required.');
+    // Then the body, as production's ValidationWithErrorCodePipe reports it: 422 with one entry per
+    // failing field. grant_type is IsNotEmpty then IsIn, so an absent or empty one is a missing
+    // string and any other value outside the list reports the list.
+    if (grantType === undefined || grantType === null || grantType === '') {
+      throw new WorkOSApiError(422, 'Validation failed', 'invalid_request_parameters', [
+        { code: 'grant_type_string_required', message: 'Grant Type must be a non-empty string.' },
+      ]);
     }
     // A grant_type production does not list fails its body validation before anything else
     // runs — before an invitation_token is looked at, before a grant handler could consume a
@@ -926,6 +1057,9 @@ export function authRoutes(ctx: RouteContext): void {
         },
       ]);
     }
+    // The base DTO's optional context fields, then the grant's own DTO.
+    validateAuthenticateFields(body, AUTHENTICATE_BASE_FIELDS);
+    validateAuthenticateFields(body, AUTHENTICATE_GRANT_FIELDS[grantType] ?? []);
 
     const requestIp = c.req.header('x-forwarded-for') ?? null;
     const requestUserAgent = c.req.header('user-agent') ?? null;
@@ -1191,7 +1325,6 @@ export function authRoutes(ctx: RouteContext): void {
     switch (grantType) {
       case 'authorization_code': {
         const code = body.code as string;
-        if (!code) throw new OauthApiError(400, 'invalid_request', 'code is required.');
 
         // Production does not distinguish unknown from expired codes: both fail OAuth-style
         // as invalid_grant with the same description.
@@ -1288,9 +1421,6 @@ export function authRoutes(ctx: RouteContext): void {
       case 'password': {
         const email = requireEmailString(body.email);
         const password = body.password as string;
-        if (!email || !password) {
-          throw new OauthApiError(400, 'invalid_request', 'email and password are required.');
-        }
 
         user = findUserByEmail(ws, email);
         if (!user || !user.password_hash || !verifyPassword(password, user.password_hash)) {
@@ -1329,17 +1459,15 @@ export function authRoutes(ctx: RouteContext): void {
       case 'urn:workos:oauth:grant-type:magic-auth:code': {
         const code = body.code as string;
         const email = requireEmailString(body.email);
-        if (!code || !email) {
-          throw new OauthApiError(400, 'invalid_request', 'code and email are required.');
-        }
 
         // Production resolves the code by the email, not the email by the code: the user is
         // looked up (case-insensitively, as code creation resolves them) and the code compared
         // against the latest one issued to them. An address with no account, or an account never
         // sent a code, is a 404 — there is nothing to verify against — and an earlier code is
         // simply not the latest, so it fails as invalid while counting against the latest.
-        const magicUser = findUserByEmail(ws, email);
-        if (!magicUser) throw notFound('User', email);
+        // The DTO lets `user_id` name the user in place of `email`.
+        const magicUser = email ? findUserByEmail(ws, email) : ws.users.get(body.user_id as string);
+        if (!magicUser) throw notFound('User', email || (body.user_id as string));
         // Production's 404 here names the email factor it could not find for the user: a user
         // never sent a code has no such factor, which is what no record means in the emulator.
         // Only a code sent to the user's current address counts: production keys the email factor
@@ -1371,10 +1499,7 @@ export function authRoutes(ctx: RouteContext): void {
         // (`serializeAuthenticateWithEmailVerificationOptions` in @workos-inc/node), which is the
         // token the gate above hands out. Production's request schema has no other way to name
         // the user: a `user_id` is not read, so a call that relied on one here would fail there.
-        const pendingToken = body.pending_authentication_token as string | undefined;
-        if (!code || !pendingToken) {
-          throw new OauthApiError(400, 'invalid_request', 'code and pending_authentication_token are required.');
-        }
+        const pendingToken = body.pending_authentication_token as string;
         const pending = requirePendingAuth(pendingToken, grantType);
         const userId = pending.user_id;
 
@@ -1414,9 +1539,10 @@ export function authRoutes(ctx: RouteContext): void {
       }
 
       case 'refresh_token': {
-        const token = body.refresh_token as string;
+        // Optional to the DTO; the grant itself is what misses it.
+        const token = body.refresh_token as string | undefined;
         if (!token) {
-          throw new OauthApiError(400, 'invalid_request', 'refresh_token is required.');
+          throw new OauthApiError(400, 'invalid_request', 'Missing refresh token.');
         }
 
         const presented = ws.refreshTokens.findOneBy('token', token);
@@ -1519,14 +1645,6 @@ export function authRoutes(ctx: RouteContext): void {
         const pendingToken = body.pending_authentication_token as string;
         const challengeId = body.authentication_challenge_id as string;
 
-        if (!code || !pendingToken || !challengeId) {
-          throw new OauthApiError(
-            400,
-            'invalid_request',
-            'code, pending_authentication_token, and authentication_challenge_id are required.',
-          );
-        }
-
         const pending = requirePendingAuth(pendingToken, grantType);
 
         const challenge = ws.authChallenges.get(challengeId);
@@ -1582,14 +1700,6 @@ export function authRoutes(ctx: RouteContext): void {
         const pendingToken = body.pending_authentication_token as string;
         const orgId = body.organization_id as string;
 
-        if (!pendingToken || !orgId) {
-          throw new OauthApiError(
-            400,
-            'invalid_request',
-            'pending_authentication_token and organization_id are required.',
-          );
-        }
-
         const pending = requirePendingAuth(pendingToken, grantType);
 
         const org = ws.organizations.get(orgId);
@@ -1625,9 +1735,6 @@ export function authRoutes(ctx: RouteContext): void {
 
       case 'urn:ietf:params:oauth:grant-type:device_code': {
         const deviceCode = body.device_code as string;
-        if (!deviceCode) {
-          throw new OauthApiError(400, 'invalid_request', 'device_code is required.');
-        }
 
         // The spec renders every device-flow code as {error, error_description}, so the three
         // this endpoint can reach — invalid_grant, expired_token, authorization_pending — are
