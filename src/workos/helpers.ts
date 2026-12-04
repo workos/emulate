@@ -584,6 +584,33 @@ export function isEmailShaped(value: string): boolean {
   return at > 0 && at === value.lastIndexOf('@') && at < value.length - 1 && !/\s/.test(value);
 }
 
+/**
+ * Whether a string is an email address by production's rule — validator.js `isEmail` with its
+ * defaults, which the authenticate DTOs apply through `IsEmail` (`is-email.validator.ts`): a
+ * dot-atom local part of at most 64 characters, then a fully qualified domain whose labels carry
+ * letters, digits and inner hyphens only (no underscore, no empty label, no trailing dot) and
+ * whose last label is an alphabetic TLD of two or more characters. Stricter than `isEmailShaped`,
+ * which is the bar for storing an address; this one is the bar for a 422 on the wire.
+ */
+export function isValidEmail(value: string): boolean {
+  if (value.length > 254) return false;
+  const at = value.lastIndexOf('@');
+  if (at <= 0 || at === value.length - 1) return false;
+  const local = value.slice(0, at);
+  const domain = value.slice(at + 1);
+  if (local.length > 64) return false;
+  const localPart = /^[a-z\d!#$%&'*+\-/=?^_`{|}~\u00A1-\uFFFF]+$/i;
+  if (!local.split('.').every((part) => localPart.test(part))) return false;
+  const labels = domain.split('.');
+  if (labels.length < 2) return false;
+  const tld = labels[labels.length - 1]!;
+  if (!/^([a-z\u00A1-\u00A8\u00AA-\uD7FF\uF900-\uFDCF\uFDF0-\uFFEF]{2,}|xn[a-z0-9-]{2,})$/i.test(tld)) return false;
+  return labels.every(
+    (label) =>
+      label.length > 0 && label.length <= 63 && /^[a-z\u00a1-\uffff0-9-]+$/i.test(label) && !/^-|-$/.test(label),
+  );
+}
+
 /** Why a supplied `email` cannot be used, kept apart so a caller can report which one happened. */
 export type EmailProblem = 'missing' | 'not_a_string' | 'malformed';
 

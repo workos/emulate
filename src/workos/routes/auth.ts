@@ -30,7 +30,7 @@ import {
   formatAuthChallenge,
   acceptInvitation,
   findUserByEmail,
-  isEmailShaped,
+  isValidEmail,
   requireEmailString,
   emailsMatch,
   activeOrganizationsFor,
@@ -205,7 +205,7 @@ function validateAuthenticateFields(body: Record<string, unknown>, fields: Authe
       errors.push(field.emailFirst ? notEmail : notString);
     } else if (value === '') {
       errors.push(field.emailFirst ? notEmail : notEmpty);
-    } else if (field.email && !isEmailShaped(value)) {
+    } else if (field.email && !isValidEmail(value)) {
       errors.push(notEmail);
     }
   }
@@ -976,39 +976,45 @@ export function authRoutes(ctx: RouteContext): void {
     // order (USERLAND_AUTHENTICATE_GUARDS): the client id, PKCE, the client secret, and then the
     // verdict on whether the request carried a credential at all. Hosted AuthKit's own
     // `/x/authkit/users/authenticate` is guarded by its session bearer instead, which the emulator
-    // does not model, so the alias keeps answering without client credentials.
-    if (!c.req.path.startsWith('/x/authkit/')) {
-      // UserlandClientIdGuard. The emulator has one environment, so any id in the `client_`
-      // form names it; production resolves the id to an application and fails one it cannot.
+    // does not model, so the alias keeps answering without client credentials. PKCE is not a
+    // client credential, though: it binds the code to the client that asked for it, so the alias
+    // is held to it as well.
+    const isAuthkitAlias = c.req.path.startsWith('/x/authkit/');
+
+    // UserlandClientIdGuard. The emulator has one environment, so any id in the `client_`
+    // form names it; production resolves the id to an application and fails one it cannot.
+    if (!isAuthkitAlias) {
       if (!clientId) {
         throw new OauthApiError(400, 'invalid_request', 'Missing required parameter: client_id.');
       }
       if (typeof clientId !== 'string' || !clientId.startsWith('client_')) {
         throw new OauthApiError(400, 'invalid_client', 'Invalid client id.');
       }
+    }
 
-      // UserlandPkceGuard: a code minted against a challenge is redeemable only with the
-      // verifier that reproduces it, and a verifier offered for a code without a challenge —
-      // an unknown code included — is refused the same way. Either failure is the guard's, so
-      // it consumes nothing and records no authentication event.
-      let isPkceVerified = false;
-      if (grantType === 'authorization_code' && typeof body.code === 'string' && body.code) {
-        const codeVerifier = body.code_verifier;
-        const bound = ws.authCodes.findOneBy('code', body.code) ?? ws.ssoAuthorizations.findOneBy('code', body.code);
-        if (bound?.code_challenge) {
-          if (
-            typeof codeVerifier !== 'string' ||
-            !codeVerifier ||
-            !codeVerifierMatches(bound.code_challenge, bound.code_challenge_method, codeVerifier)
-          ) {
-            throw new OauthApiError(400, 'invalid_grant', 'Invalid code verifier.');
-          }
-          isPkceVerified = true;
-        } else if (codeVerifier) {
+    // UserlandPkceGuard: a code minted against a challenge is redeemable only with the
+    // verifier that reproduces it, and a verifier offered for a code without a challenge —
+    // an unknown code included — is refused the same way. Either failure is the guard's, so
+    // it consumes nothing and records no authentication event.
+    let isPkceVerified = false;
+    if (grantType === 'authorization_code' && typeof body.code === 'string' && body.code) {
+      const codeVerifier = body.code_verifier;
+      const bound = ws.authCodes.findOneBy('code', body.code) ?? ws.ssoAuthorizations.findOneBy('code', body.code);
+      if (bound?.code_challenge) {
+        if (
+          typeof codeVerifier !== 'string' ||
+          !codeVerifier ||
+          !codeVerifierMatches(bound.code_challenge, bound.code_challenge_method, codeVerifier)
+        ) {
           throw new OauthApiError(400, 'invalid_grant', 'Invalid code verifier.');
         }
+        isPkceVerified = true;
+      } else if (codeVerifier) {
+        throw new OauthApiError(400, 'invalid_grant', 'Invalid code verifier.');
       }
+    }
 
+    if (!isAuthkitAlias) {
       // UserlandClientSecretGuard: a secret, when sent, is an API key of the environment —
       // `keysService.findActiveByToken` there, the bearer allow-list here, expiry included. An
       // own-property lookup, because the map is a plain object: `"constructor"` would otherwise

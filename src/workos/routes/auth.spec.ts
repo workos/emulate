@@ -7,6 +7,7 @@ import { STORE_KEYS } from '../constants.js';
 import { hashPassword } from '../helpers.js';
 import { flagRuleIdFor } from '../flag-context.js';
 import type { Store } from '../../core/index.js';
+import { wrongTotpCode } from '../totp.test-utils.js';
 
 const apiKeys: ApiKeyMap = { sk_test_auth: { environment: 'test' } };
 const headers = { Authorization: 'Bearer sk_test_auth', 'Content-Type': 'application/json' };
@@ -1187,11 +1188,32 @@ describe('Auth routes', () => {
     });
 
     it('holds the password grant to a valid email, and Magic Auth to its own email error', async () => {
-      const malformed = await post({ grant_type: 'password', email: 'not-an-email', password: 'x' });
-      expect(malformed.status).toBe(422);
-      expect(await json(malformed)).toEqual(
-        failed([{ code: 'email_required', message: 'Email must be a valid email address.' }]),
-      );
+      // validator.js's `isEmail` rule, which production's DTO applies: a domain needs an
+      // alphabetic TLD and whole labels without underscores or edge hyphens (all refused live).
+      for (const email of [
+        'not-an-email',
+        'alice@example',
+        'alice@.com',
+        'alice@example..com',
+        'a@b.c',
+        'alice@localhost',
+        'alice@example.org.',
+        'alice@-bad.org',
+        'alice@exa_mple.org',
+        '.alice@example.org',
+      ]) {
+        const malformed = await post({ grant_type: 'password', email, password: 'x' });
+        expect(malformed.status, email).toBe(422);
+        expect(await json(malformed), email).toEqual(
+          failed([{ code: 'email_required', message: 'Email must be a valid email address.' }]),
+        );
+      }
+      // Case and a subdomain pass validation and reach the credential check, as live.
+      for (const email of ['Alice@Example.ORG', 'alice@sub.example.org']) {
+        const shaped = await post({ grant_type: 'password', email, password: 'x' });
+        expect(shaped.status, email).toBe(400);
+        expect((await json(shaped)).code, email).toBe('invalid_credentials');
+      }
 
       // Magic Auth's DTO lists IsEmail first, so even an absent address reports as an invalid one,
       // and none at all is checked once user_id names the user.
@@ -1423,6 +1445,38 @@ describe('Auth routes', () => {
         body: JSON.stringify(password),
       });
       expect(res.status).toBe(200);
+    });
+
+    // PKCE binds the code to the client that asked for it; that is not a client credential, so
+    // the alias's exemption from client_id and client_secret does not extend to it.
+    it('holds the alias to the PKCE verifier of a challenge-bound code', async () => {
+      const user = await createUser('pkce-alias@test.com');
+      const verifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
+      getWorkOSStore(store).authCodes.insert({
+        object: 'authorization_code',
+        code: 'pkce-alias',
+        user_id: user.id,
+        organization_id: null,
+        client_id: 'client_test',
+        code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+        code_challenge_method: 'S256',
+        expires_at: new Date(Date.now() + 600_000).toISOString(),
+      } as never);
+      const alias = (payload: Record<string, unknown>) =>
+        app.request('/x/authkit/users/authenticate', { method: 'POST', headers, body: JSON.stringify(payload) });
+
+      const without = await alias({ grant_type: 'authorization_code', code: 'pkce-alias' });
+      expect(without.status).toBe(400);
+      expect(await json(without)).toEqual({ error: 'invalid_grant', error_description: 'Invalid code verifier.' });
+      // The guard spends nothing.
+      expect(getWorkOSStore(store).authCodes.findOneBy('code', 'pkce-alias')).toBeDefined();
+
+      const wrong = await alias({ grant_type: 'authorization_code', code: 'pkce-alias', code_verifier: 'wrong' });
+      expect(await json(wrong)).toEqual({ error: 'invalid_grant', error_description: 'Invalid code verifier.' });
+
+      const right = await alias({ grant_type: 'authorization_code', code: 'pkce-alias', code_verifier: verifier });
+      expect(right.status).toBe(200);
+      expect((await json(right)).user.email).toBe('pkce-alias@test.com');
     });
   });
 
@@ -3668,7 +3722,7 @@ describe('Auth routes', () => {
         client_id: 'client_test',
         client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:mfa-totp',
-        code: '000000',
+        code: wrongTotpCode('JBSWY3DPEHPK3PXP', ['123456']),
         pending_authentication_token: pendingToken,
         authentication_challenge_id: challenge.id,
       }),
@@ -3731,7 +3785,9 @@ describe('Auth routes', () => {
   it('mfa-totp locks the challenge after three wrong codes, naming the challenge', async () => {
     const { challenge, totp } = await mfaFixture('mfa-locked@test.com');
     for (let attempt = 1; attempt <= 3; attempt++) {
-      expect((await json(await totp('000000'))).code, `attempt ${attempt}`).toBe('invalid_one_time_code');
+      expect((await json(await totp(wrongTotpCode('JBSWY3DPEHPK3PXP', ['123456'])))).code, `attempt ${attempt}`).toBe(
+        'invalid_one_time_code',
+      );
     }
     const res = await totp('123456');
     expect(res.status).toBe(400);
