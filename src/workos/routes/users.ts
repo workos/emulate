@@ -19,6 +19,7 @@ import {
   revokeApiKeysForOwner,
 } from '../helpers.js';
 import { deleteAgentInstancesForMembership } from '../agent-sessions.js';
+import { mergeMetadata } from '../metadata.js';
 import { passwordStrengthError } from '../password-policy.js';
 
 export function userRoutes(ctx: RouteContext): void {
@@ -126,10 +127,13 @@ export function userRoutes(ctx: RouteContext): void {
   });
 
   app.put('/user_management/users/:id', async (c) => {
+    const body = await parseJsonBody(c);
+    // Looked up after the body has been read, as the organization route does: the metadata merge
+    // below must start from the user as it stands now, not as it stood before the body arrived,
+    // or two overlapping updates would each drop the other's keys.
     const user = ws.users.get(c.req.param('id'));
     if (!user) throw notFound('User', c.req.param('id'));
 
-    const body = await parseJsonBody(c);
     const updates: Record<string, unknown> = {};
 
     if ('name' in body) {
@@ -191,7 +195,10 @@ export function userRoutes(ctx: RouteContext): void {
       }
       updates.external_id = externalId;
     }
-    if ('metadata' in body) updates.metadata = body.metadata ?? {};
+    if ('metadata' in body) {
+      const metadata = mergeMetadata(user.metadata, body.metadata);
+      if (metadata !== undefined) updates.metadata = metadata;
+    }
 
     const updated = ws.users.update(user.id, updates);
     return c.json(formatUser(updated!));

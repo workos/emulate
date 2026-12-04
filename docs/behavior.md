@@ -12,6 +12,19 @@ emulator knowingly differs. Which routes exist is in SUPPORTED.md; how data gets
 
 `DELETE /organizations/{id}` answers `202` with the text body `Accepted`, as production does when it queues the deletion; the emulator has removed the organization by the time it answers.
 
+### Metadata
+
+`PUT /organizations/{id}` merges `metadata` into what is stored, as production's
+`CustomMetadataService.update` does. It never replaces the object. The same rule applies to
+`PUT /user_management/users/{id}`.
+
+| `metadata` in the request | Result                                           |
+| ------------------------- | ------------------------------------------------ |
+| absent or `null`          | unchanged                                        |
+| `{}`                      | cleared                                          |
+| `{"plan": "pro"}`         | `plan` is added or replaced; the other keys stay |
+| `{"plan": null}`          | `plan` is removed; the other keys stay           |
+
 ### Domains
 
 Domains are stored lowercased and validated as production does: a `domain_data` entry needs a
@@ -42,6 +55,8 @@ The email-change confirm and send endpoints and the waitlist endpoints are not i
 `DELETE /user_management/users/{id}` answers an empty `200`, as production does, not a `204`.
 
 `PUT /user_management/users/{id}` applies `email` — a malformed address is `400 invalid_email`, one another user holds is `400 email_not_available`, and a changed address is unverified until something verifies it; an email-verification code sent to the old address is a `404`, since production checks a code against the factor of the user's current address, which has no challenge yet — and refuses `email_verified: false` on a verified user with `400 email_already_verified`. An `external_id` another user holds is `400 external_id_already_used` on update, and on create a `400 user_creation_error` carrying `external_id_already_used`.
+
+`PUT /user_management/users/{id}` merges `metadata` under the [organization rule](#metadata): a key set to `null` is removed, `{}` clears the object, and an absent or `null` field leaves it unchanged.
 
 ### Passwords are held to production's policy
 

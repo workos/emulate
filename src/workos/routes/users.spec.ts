@@ -759,4 +759,73 @@ describe('Password Reset', () => {
     const getRes = await req(`/user_management/users/${user.id}`);
     expect(getRes.status).toBe(404);
   });
+
+  // Production's CustomMetadataService.update: a PUT merges `metadata`, never replaces it.
+  describe('metadata on PUT', () => {
+    const create = async () => {
+      const res = await req('/user_management/users', {
+        method: 'POST',
+        body: JSON.stringify({ email: 'meta@test.com', metadata: { tier: 'gold', region: 'eu' } }),
+      });
+      expect(res.status).toBe(201);
+      return (await json(res)).id as string;
+    };
+    const put = (id: string, body: unknown) =>
+      req(`/user_management/users/${id}`, { method: 'PUT', body: JSON.stringify(body) });
+
+    it('merges the given keys into the stored metadata', async () => {
+      const id = await create();
+      const res = await put(id, { metadata: { plan: 'pro', region: 'us' } });
+      expect(res.status).toBe(200);
+      expect((await json(res)).metadata).toEqual({ tier: 'gold', region: 'us', plan: 'pro' });
+      expect((await json(await req(`/user_management/users/${id}`))).metadata).toEqual({
+        tier: 'gold',
+        region: 'us',
+        plan: 'pro',
+      });
+    });
+
+    it('removes a key set to null and keeps the others', async () => {
+      const id = await create();
+      const res = await put(id, { metadata: { tier: null } });
+      expect(res.status).toBe(200);
+      expect((await json(res)).metadata).toEqual({ region: 'eu' });
+    });
+
+    it('leaves the metadata unchanged when the field is absent or null', async () => {
+      const id = await create();
+      expect((await json(await put(id, { first_name: 'Meta' }))).metadata).toEqual({ tier: 'gold', region: 'eu' });
+      expect((await json(await put(id, { metadata: null }))).metadata).toEqual({ tier: 'gold', region: 'eu' });
+    });
+
+    it('clears the metadata with an empty object', async () => {
+      const id = await create();
+      expect((await json(await put(id, { metadata: {} }))).metadata).toEqual({});
+    });
+
+    it('stores a key named __proto__ as a key', async () => {
+      const id = await create();
+      const res = await put(id, { metadata: JSON.parse('{"__proto__": "saved"}') });
+      expect(res.status).toBe(200);
+      const metadata = (await json(res)).metadata as Record<string, string>;
+      expect(Object.hasOwn(metadata, '__proto__')).toBe(true);
+      expect(metadata['__proto__']).toBe('saved');
+      expect(metadata.tier).toBe('gold');
+    });
+
+    it('merges each of two overlapping updates against the current metadata', async () => {
+      const id = await create();
+      const [a, b] = await Promise.all([
+        put(id, { metadata: { plan: 'pro' } }),
+        put(id, { metadata: { team: 'core' } }),
+      ]);
+      expect([a.status, b.status]).toEqual([200, 200]);
+      expect((await json(await req(`/user_management/users/${id}`))).metadata).toEqual({
+        tier: 'gold',
+        region: 'eu',
+        plan: 'pro',
+        team: 'core',
+      });
+    });
+  });
 });
