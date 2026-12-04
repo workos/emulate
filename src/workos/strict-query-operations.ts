@@ -2,28 +2,34 @@ import type { StrictQueryPipe, StrictQueryRule } from '../core/index.js';
 import { QUERY_PARAMETERS, type QueryOperation } from './generated/query-params.js';
 
 /**
- * The operations whose unknown query parameters production refuses.
+ * The operations whose query production validates.
  *
- * Production has no global validation pipe: each controller picks one per `@Query(...)`, and only
- * a pipe built with `forbidNonWhitelisted: true` turns a parameter its DTO does not declare into
- * a 422. The spec does not say which operations those are, so this table does, by hand: one entry
- * per `forbidNonWhitelisted` query pipe in production's `packages/api/src`, for the operations the
- * emulator serves. `controller` is the production file the pipe was read from, relative to that
- * directory, and `dto` the class it validates against.
+ * Production has no global validation pipe: each controller picks one per `@Query(...)`. A pipe
+ * holds the declared parameters to their DTO (`limit` to 1..100 and an integer, `order` to
+ * `normal`, `desc` or `asc`), and one built with `forbidNonWhitelisted: true` also refuses a
+ * parameter the DTO does not declare. The spec does not say which operations have a pipe, so this
+ * table does, by hand: one entry per query pipe in production's `packages/api/src`, for the
+ * operations the emulator serves. `controller` is the production file the pipe was read from,
+ * relative to that directory, and `dto` the class it validates against.
+ *
+ * Which pipe decides the body. Most controllers use the API's own `ValidationPipe`
+ * (`common/pipes/validation.pipe`), a 422; a few use Nest's stock one from `@nestjs/common`,
+ * which answers a 400 with a list of messages — `pipe: 'nest'` marks those.
  *
  * The parameters an operation accepts are not listed here. They come from the spec, through the
  * generated `QUERY_PARAMETERS` catalog, and `QUERY_PARAMETER_OVERRIDES` below records the places
  * production's DTO and the spec disagree.
  *
- * An operation that is absent is one whose query production does not police (a bare `@Query()`,
- * a named `@Query('name')`, or a pipe without `forbidNonWhitelisted`), or one the emulator does
- * not serve.
+ * An operation that is absent is one whose query production does not validate (a bare
+ * `@Query()` or a named `@Query('name')`), or one the emulator does not serve.
  */
 interface StrictQueryOperation {
   controller: string;
   dto: string;
-  /** Defaults to `validation`, production's `ValidationPipe`. */
+  /** Defaults to `validation`, production's own `ValidationPipe`. */
   pipe?: StrictQueryPipe;
+  /** `false` for a pipe without `forbidNonWhitelisted`: values are checked, unknown parameters pass. */
+  forbidNonWhitelisted?: boolean;
 }
 
 export const STRICT_QUERY_OPERATIONS: Partial<Record<QueryOperation, StrictQueryOperation>> = {
@@ -42,6 +48,10 @@ export const STRICT_QUERY_OPERATIONS: Partial<Record<QueryOperation, StrictQuery
   'GET /audit_logs/actions': {
     controller: 'audit-log-validators/audit-log-validators.controller.ts',
     dto: 'AuditLogActionListQueryParams',
+  },
+  'GET /audit_logs/actions/{actionName}/schemas': {
+    controller: 'audit-log-validator-versions/audit-log-validator-versions.controller.ts',
+    dto: 'AuditLogSchemaListQueryParams',
   },
   'GET /authorization/groups/{group_id}/role_assignments': {
     controller: 'authorization/authorization-group-role-assignments.controller.ts',
@@ -120,14 +130,21 @@ export const STRICT_QUERY_OPERATIONS: Partial<Record<QueryOperation, StrictQuery
   'GET /feature-flags': {
     controller: 'flags/flags.controller.ts',
     dto: 'ListFeatureFlagsQueryParams',
+    pipe: 'nest',
   },
   'GET /organizations': {
     controller: 'organizations/organizations.controller.ts',
     dto: 'ListOrganizationsOptionsDto',
   },
+  'GET /organizations/{organizationId}/api_keys': {
+    controller: 'api-keys/organization-api-keys.controller.ts',
+    dto: 'OrganizationApiKeysListQueryParams',
+    forbidNonWhitelisted: false,
+  },
   'GET /organizations/{organizationId}/feature-flags': {
     controller: 'organization-feature-flags/organization-feature-flags.controller.ts',
     dto: 'OrganizationFeatureFlagListQueryParams',
+    pipe: 'nest',
   },
   'GET /organizations/{organizationId}/groups': {
     controller: 'groups/groups.controller.ts',
@@ -167,9 +184,15 @@ export const STRICT_QUERY_OPERATIONS: Partial<Record<QueryOperation, StrictQuery
     dto: 'DescOrderPaginationOptionsDto',
     pipe: 'validation_with_error_code',
   },
+  'GET /user_management/users/{userId}/api_keys': {
+    controller: 'api-keys/user-api-keys.controller.ts',
+    dto: 'ListUserApiKeysQueryParamsDto',
+    forbidNonWhitelisted: false,
+  },
   'GET /user_management/users/{userId}/feature-flags': {
     controller: 'userland-user-feature-flags/userland-user-feature-flags.controller.ts',
     dto: 'UserlandUserFeatureFlagListQueryParams',
+    pipe: 'nest',
   },
   'GET /user_management/users/{user_id}/authorized_applications': {
     controller: 'application-consents/authorized-applications.controller.ts',
@@ -182,6 +205,7 @@ export const STRICT_QUERY_OPERATIONS: Partial<Record<QueryOperation, StrictQuery
   'GET /webhook_endpoints': {
     controller: 'webhook-endpoints/webhook-endpoints.controller.ts',
     dto: 'ListWebhookEndpointsOptionsDto',
+    pipe: 'nest',
   },
 };
 
@@ -208,11 +232,13 @@ export function strictQueryRules(): StrictQueryRule[] {
     const separator = operation.indexOf(' ');
     const override = QUERY_PARAMETER_OVERRIDES[operation];
     const declared: readonly string[] = QUERY_PARAMETERS[operation];
+    const source = STRICT_QUERY_OPERATIONS[operation];
     return {
       method: operation.slice(0, separator),
       path: operation.slice(separator + 1),
       allowed: [...declared.filter((name) => !override?.remove?.includes(name)), ...(override?.add ?? [])],
-      pipe: STRICT_QUERY_OPERATIONS[operation]?.pipe ?? 'validation',
+      pipe: source?.pipe ?? 'validation',
+      forbidNonWhitelisted: source?.forbidNonWhitelisted ?? true,
     };
   });
 }

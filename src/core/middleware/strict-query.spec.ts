@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { Hono } from 'hono';
 import { createApiErrorHandler, notFound } from './error-handler.js';
 import {
+  listParameterViolations,
   queryPropertyName,
   strictQueryMiddleware,
   unknownQueryProperties,
@@ -41,10 +42,59 @@ describe('unknownQueryProperties', () => {
   });
 });
 
+describe('listParameterViolations', () => {
+  const allowed = new Set(['limit', 'order']);
+  const violations = (query: string) => listParameterViolations(new URLSearchParams(query), allowed);
+  const LESS = 'limit must not be less than 1';
+  const GREATER = 'limit must not be greater than 100';
+  const INTEGER = 'limit must be an integer number';
+  const ORDER = 'order must be one of the following values: normal, desc, asc';
+
+  // What production's `PaginationOptionsDto` answered live for each value (sandbox, 2026-12-04).
+  it.each([
+    ['limit=0', [LESS]],
+    ['limit=-1', [LESS]],
+    ['limit=101', [GREATER]],
+    ['limit=1.5', [INTEGER]],
+    ['limit=abc', [LESS, GREATER, INTEGER]],
+    ['limit=', [LESS]],
+    ['limit=5&limit=0', [LESS, GREATER, INTEGER]],
+  ])('reports %p as %p', (query, messages) => {
+    expect(violations(query)).toEqual([{ field: 'limit', messages }]);
+  });
+
+  it.each(['limit=1', 'limit=100', 'limit=10', 'order=normal', 'order=desc', 'order=asc', 'before=x_1', ''])(
+    'accepts %p',
+    (query) => {
+      expect(violations(query)).toEqual([]);
+    },
+  );
+
+  it.each(['order=sideways', 'order=', 'order=DESC', 'order=desc&order=asc'])('refuses %p', (query) => {
+    expect(violations(query)).toEqual([{ field: 'order', messages: [ORDER] }]);
+  });
+
+  it('reports limit before order', () => {
+    expect(violations('order=sideways&limit=0')).toEqual([
+      { field: 'limit', messages: [LESS] },
+      { field: 'order', messages: [ORDER] },
+    ]);
+  });
+
+  it('checks only the parameters the operation declares', () => {
+    expect(listParameterViolations(new URLSearchParams('limit=0&order=sideways'), new Set(['ids']))).toEqual([]);
+    expect(listParameterViolations(new URLSearchParams('limit=0&order=sideways'), new Set(['limit']))).toEqual([
+      { field: 'limit', messages: [LESS] },
+    ]);
+  });
+});
+
 describe('strictQueryMiddleware', () => {
   const rules: StrictQueryRule[] = [
     { method: 'GET', path: '/things/{thingId}/parts', allowed: ['limit'], pipe: 'validation' },
     { method: 'GET', path: '/coded', allowed: ['limit'], pipe: 'validation_with_error_code' },
+    { method: 'GET', path: '/stock', allowed: ['limit', 'order'], pipe: 'nest' },
+    { method: 'GET', path: '/loose', allowed: ['limit'], pipe: 'validation', forbidNonWhitelisted: false },
   ];
 
   function createApp() {
@@ -58,6 +108,8 @@ describe('strictQueryMiddleware', () => {
     app.post('/things/:id/parts', (c) => c.json({ ok: true }));
     app.get('/things/:id', (c) => c.json({ ok: true }));
     app.get('/coded', (c) => c.json({ ok: true }));
+    app.get('/stock', (c) => c.json({ ok: true }));
+    app.get('/loose', (c) => c.json({ ok: true }));
     return app;
   }
 
@@ -99,5 +151,63 @@ describe('strictQueryMiddleware', () => {
     const app = createApp();
     expect((await app.request('/things/t_1/parts?extra=1', { method: 'POST' })).status).toBe(200);
     expect((await app.request('/things/t_1?extra=1')).status).toBe(200);
+  });
+
+  it("answers production's ValidationPipe body for a bad limit, unknown parameters first, one constraint per field", async () => {
+    const app = createApp();
+    const res = await app.request('/things/t_1/parts?limit=0');
+    expect(res.status).toBe(422);
+    expect(await res.json()).toEqual({
+      message: 'Validation failed',
+      errors: [{ field: 'limit', code: 'limit must not be less than 1' }],
+    });
+
+    const mixed = await app.request('/things/t_1/parts?limit=abc&extra=1');
+    expect(mixed.status).toBe(422);
+    expect(await mixed.json()).toEqual({
+      message: 'Validation failed',
+      errors: [
+        { field: 'extra', code: 'property extra should not exist' },
+        { field: 'limit', code: 'limit must not be less than 1' },
+      ],
+    });
+  });
+
+  it("answers production's ValidationWithErrorCodePipe body for a bad limit", async () => {
+    const res = await createApp().request('/coded?limit=101');
+    expect(res.status).toBe(422);
+    expect(await res.json()).toEqual({
+      message: 'Validation failed',
+      code: 'invalid_request_parameters',
+      errors: [{ code: 'limit_required', message: 'limit must not be greater than 100' }],
+    });
+  });
+
+  it("answers Nest's stock ValidationPipe 400 with every failed constraint where the rule names that pipe", async () => {
+    const app = createApp();
+    const res = await app.request('/stock?bogus=1&limit=abc&order=sideways');
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      message: [
+        'property bogus should not exist',
+        'limit must not be less than 1',
+        'limit must not be greater than 100',
+        'limit must be an integer number',
+        'order must be one of the following values: normal, desc, asc',
+      ],
+      error: 'Bad Request',
+    });
+    expect((await app.request('/stock?limit=100&order=normal')).status).toBe(200);
+  });
+
+  it('checks values but lets unknown parameters through where the pipe has no whitelist', async () => {
+    const app = createApp();
+    expect((await app.request('/loose?bogus=1&limit=50')).status).toBe(200);
+    const res = await app.request('/loose?bogus=1&limit=0');
+    expect(res.status).toBe(422);
+    expect(await res.json()).toEqual({
+      message: 'Validation failed',
+      errors: [{ field: 'limit', code: 'limit must not be less than 1' }],
+    });
   });
 });

@@ -601,20 +601,42 @@ Production checks each route's query on its own terms, and only some routes refu
 they do not declare. The emulator refuses on those routes, with production's body, and ignores an
 unknown parameter everywhere else, as production does there.
 
-| Routes                                                                         | Status | Body                                                                                                                                                                  |
-| ------------------------------------------------------------------------------ | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /user_management/invitations`, `GET /user_management/users/{id}/sessions` | 422    | `{"message": "Validation failed", "code": "invalid_request_parameters", "errors": [{"code": "<name>_not_supported", "message": "property <name> should not exist"}]}` |
-| Every other route below                                                        | 422    | `{"message": "Validation failed", "errors": [{"field": "<name>", "code": "property <name> should not exist"}]}`                                                       |
+| Routes                                                                                                                                                   | Status | Body                                                                                                                                                                  |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /user_management/invitations`, `GET /user_management/users/{id}/sessions`                                                                           | 422    | `{"message": "Validation failed", "code": "invalid_request_parameters", "errors": [{"code": "<name>_not_supported", "message": "property <name> should not exist"}]}` |
+| `GET /feature-flags`, `GET /organizations/{organizationId}/feature-flags`, `GET /user_management/users/{userId}/feature-flags`, `GET /webhook_endpoints` | 400    | `{"message": ["property <name> should not exist"], "error": "Bad Request"}` — Nest's stock pipe, one line per failure, no `code`                                      |
+| Every other route below                                                                                                                                  | 422    | `{"message": "Validation failed", "errors": [{"field": "<name>", "code": "property <name> should not exist"}]}`                                                       |
 
-There is one `errors` entry per unknown parameter, in the order they first appear. A key is named
-the way production's parser names it, so `name[]=`, `name[0]=` and `name[key]=` are all the
-parameter `name`. The check runs after authentication and before the route looks anything up: a
-bad API key is still a `401`, and an unknown parameter is a `422` even when the path names an
-organization or group that does not exist. Only the names are checked here; what a route makes of
-a declared parameter's value is that route's own behavior.
+There is one `errors` entry (or `message` line) per unknown parameter, in the order they first
+appear. A key is named the way production's parser names it, so `name[]=`, `name[0]=` and
+`name[key]=` are all the parameter `name`. The check runs after authentication and before the
+route looks anything up: a bad API key is still a `401`, and an unknown parameter is refused even
+when the path names an organization or group that does not exist.
 
 The parameters a route declares are the ones the OpenAPI spec lists for it, plus `external_id` on
 `GET /connections`, which production accepts and the spec leaves out.
+
+### Limit and order
+
+The routes below, plus `GET /organizations/{organizationId}/api_keys` and
+`GET /user_management/users/{userId}/api_keys` (whose pipe checks values but lets an unknown
+parameter through), hold `limit` and `order` to production's pagination rules. A bad value is
+reported in the route's body above, after any unknown parameters: the 422 bodies carry the first
+failed constraint per field, the 400 body every one.
+
+| Condition                               | Message                                                        |
+| --------------------------------------- | -------------------------------------------------------------- |
+| `limit` below 1, empty, or not a number | `limit must not be less than 1`                                |
+| `limit` above 100                       | `limit must not be greater than 100`                           |
+| `limit` not an integer                  | `limit must be an integer number`                              |
+| `order` not `normal`, `desc` or `asc`   | `order must be one of the following values: normal, desc, asc` |
+
+A `limit` that is not a number fails all three, so the 400 body lists three lines and a 422 body
+`limit must not be less than 1`. `order=normal` is accepted. It pages like `desc` here, while
+production's `normal` puts the next page in `before` and reads `after` as "newer than"; that gap
+is not closed by this check. Routes outside the table, Vault's list among them, keep clamping the
+value as before. What a route makes of its other declared parameters' values is that route's own
+behavior.
 
 | Feature                  | Routes that refuse unknown query parameters                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -627,7 +649,7 @@ The parameters a route declares are the ones the OpenAPI spec lists for it, plus
 | Directory Sync           | `GET /directories`, `GET /directory_groups`, `GET /directory_users`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | Multi-Factor Auth        | `GET /user_management/users/{userlandUserId}/auth_factors`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | FGA / Authorization      | `GET /authorization/permissions`, `GET /authorization/resources`, `DELETE /authorization/resources/{resource_id}`, and the `GET` lists under `/authorization/resources/{resource_id}` (`organization_memberships`, `role_assignments`), `/authorization/organizations/{organization_id}/resources/{resource_type_slug}/{external_id}` (`organization_memberships`, `role_assignments`), `/authorization/organization_memberships/{organization_membership_id}` (`resources`, `role_assignments`, and both `resources/…/permissions` lists) and `/authorization/groups/{group_id}/role_assignments` |
-| Audit Logs               | `GET /audit_logs/actions`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Audit Logs               | `GET /audit_logs/actions`, `GET /audit_logs/actions/{actionName}/schemas`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Feature Flags            | `GET /feature-flags`, `GET /organizations/{organizationId}/feature-flags`, `GET /user_management/users/{userId}/feature-flags`                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | Applications             | `GET /connect/applications`, `GET /organizations/{organization_id}/authorized_applications`, `GET /user_management/users/{user_id}/authorized_applications`, `GET /user_management/authkit_oauth_resources`                                                                                                                                                                                                                                                                                                                                                                                        |
 | Webhooks                 | `GET /webhook_endpoints`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |

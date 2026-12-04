@@ -50,20 +50,21 @@ describe('Unknown query parameters', () => {
 
   // The paths name nothing that exists, so each of these is also the ordering production has:
   // its pipe refuses the query before the handler can look anything up.
-  it.each(rules.filter((rule) => rule.pipe === 'validation').map((rule) => [rule.method, rule.path] as const))(
-    '422s an unknown parameter on %s %s',
-    async (method, path) => {
-      const res = await req(`${concretePath(path)}?unsupported=value&also[]=one&also[]=two`, { method });
-      expect(res.status).toBe(422);
-      expect(await json(res)).toEqual({
-        message: 'Validation failed',
-        errors: [
-          { field: 'unsupported', code: 'property unsupported should not exist' },
-          { field: 'also', code: 'property also should not exist' },
-        ],
-      });
-    },
-  );
+  it.each(
+    rules
+      .filter((rule) => rule.pipe === 'validation' && rule.forbidNonWhitelisted !== false)
+      .map((rule) => [rule.method, rule.path] as const),
+  )('422s an unknown parameter on %s %s', async (method, path) => {
+    const res = await req(`${concretePath(path)}?unsupported=value&also[]=one&also[]=two`, { method });
+    expect(res.status).toBe(422);
+    expect(await json(res)).toEqual({
+      message: 'Validation failed',
+      errors: [
+        { field: 'unsupported', code: 'property unsupported should not exist' },
+        { field: 'also', code: 'property also should not exist' },
+      ],
+    });
+  });
 
   it.each(
     rules.filter((rule) => rule.pipe === 'validation_with_error_code').map((rule) => [rule.method, rule.path] as const),
@@ -75,6 +76,73 @@ describe('Unknown query parameters', () => {
       code: 'invalid_request_parameters',
       errors: [{ code: 'unsupported_not_supported', message: 'property unsupported should not exist' }],
     });
+  });
+
+  it.each(rules.filter((rule) => rule.pipe === 'nest').map((rule) => [rule.method, rule.path] as const))(
+    "400s an unknown parameter on %s %s under Nest's stock pipe",
+    async (method, path) => {
+      const res = await req(`${concretePath(path)}?unsupported=value`, { method });
+      expect(res.status).toBe(400);
+      expect(await json(res)).toEqual({
+        message: ['property unsupported should not exist'],
+        error: 'Bad Request',
+      });
+    },
+  );
+
+  // Every operation that declares `limit` holds it to production's pagination DTO, in the body
+  // its pipe renders. `limit=abc` fails all three constraints: the 422 pipes report the first,
+  // Nest's stock pipe every one.
+  it.each(
+    rules.filter((rule) => rule.allowed.includes('limit')).map((rule) => [rule.method, rule.path, rule.pipe] as const),
+  )('refuses limit=0 and limit=abc on %s %s (%s pipe)', async (method, path, pipe) => {
+    const zero = await req(`${concretePath(path)}?limit=0`, { method });
+    const abc = await req(`${concretePath(path)}?limit=abc`, { method });
+    if (pipe === 'nest') {
+      expect(zero.status).toBe(400);
+      expect(await json(zero)).toEqual({ message: ['limit must not be less than 1'], error: 'Bad Request' });
+      expect(await json(abc)).toEqual({
+        message: [
+          'limit must not be less than 1',
+          'limit must not be greater than 100',
+          'limit must be an integer number',
+        ],
+        error: 'Bad Request',
+      });
+    } else if (pipe === 'validation_with_error_code') {
+      expect(zero.status).toBe(422);
+      expect(await json(zero)).toEqual({
+        message: 'Validation failed',
+        code: 'invalid_request_parameters',
+        errors: [{ code: 'limit_required', message: 'limit must not be less than 1' }],
+      });
+      expect((await json(abc)).errors).toEqual([{ code: 'limit_required', message: 'limit must not be less than 1' }]);
+    } else {
+      expect(zero.status).toBe(422);
+      expect(await json(zero)).toEqual({
+        message: 'Validation failed',
+        errors: [{ field: 'limit', code: 'limit must not be less than 1' }],
+      });
+      expect((await json(abc)).errors).toEqual([{ field: 'limit', code: 'limit must not be less than 1' }]);
+    }
+  });
+
+  it.each(
+    rules.filter((rule) => rule.allowed.includes('order')).map((rule) => [rule.method, rule.path, rule.pipe] as const),
+  )('refuses order=sideways and takes order=normal on %s %s (%s pipe)', async (method, path, pipe) => {
+    const bad = await req(`${concretePath(path)}?order=sideways`, { method });
+    const message = 'order must be one of the following values: normal, desc, asc';
+    expect(bad.status).toBe(pipe === 'nest' ? 400 : 422);
+    expect(JSON.stringify(await json(bad))).toContain(message);
+    const normal = await req(`${concretePath(path)}?order=normal`, { method });
+    expect(await normal.text()).not.toContain(message);
+  });
+
+  it('pages a list with order=normal', async () => {
+    await req('/organizations', { method: 'POST', body: JSON.stringify({ name: 'Acme' }) });
+    const res = await req('/organizations?order=normal&limit=1');
+    expect(res.status).toBe(200);
+    expect((await json(res)).data).toHaveLength(1);
   });
 
   it.each(rules.map((rule) => [rule.method, rule.path, rule.allowed] as const))(
@@ -109,10 +177,17 @@ describe('Unknown query parameters', () => {
     expect(res.status).toBe(200);
   });
 
-  it('ignores unknown parameters on an operation production does not police', async () => {
+  it('ignores unknown parameters, but still checks limit, on an operation whose pipe has no whitelist', async () => {
     // organization-api-keys.controller.ts pipes this query through `new ValidationPipe()`, with no whitelist.
     const org = await json(await req('/organizations', { method: 'POST', body: JSON.stringify({ name: 'Acme' }) }));
     const res = await req(`/organizations/${org.id}/api_keys?unsupported=1`);
     expect(res.status).toBe(200);
+
+    const bad = await req(`/organizations/${org.id}/api_keys?unsupported=1&limit=0`);
+    expect(bad.status).toBe(422);
+    expect(await json(bad)).toEqual({
+      message: 'Validation failed',
+      errors: [{ field: 'limit', code: 'limit must not be less than 1' }],
+    });
   });
 });
