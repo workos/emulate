@@ -11,7 +11,12 @@ import {
   parseListParams,
   ID_PREFIXES,
 } from '../../core/index.js';
-import type { WorkOSAuthorizationResource, WorkOSRoleAssignment, WorkOSGroup } from '../entities.js';
+import type {
+  WorkOSAuthorizationResource,
+  WorkOSOrganizationMembership,
+  WorkOSRoleAssignment,
+  WorkOSGroup,
+} from '../entities.js';
 import { getWorkOSStore, type WorkOSStore } from '../store.js';
 import {
   formatRoleAssignment,
@@ -21,7 +26,7 @@ import {
   formatPermission,
 } from '../helpers.js';
 import { resolvePrimaryRole } from '../role-helpers.js';
-import { membershipRoleSlugs } from '../membership-roles.js';
+import { membershipRoleFields, membershipRoleSlugs } from '../membership-roles.js';
 import { findOrCreateOrganizationResource } from '../organization-resource.js';
 import { optionalNonEmpty, required, validateBody } from '../authorization-validation.js';
 
@@ -110,6 +115,73 @@ function membershipRoleAssignments(ws: WorkOSStore, membershipId: string): WorkO
   }
   return assignments;
 }
+
+/**
+ * A membership's organization-level roles, the ones `role` and `roles` hold, as role assignments
+ * on the organization's root resource. Production lists them with the resource-scoped
+ * assignments: `role_assignments` answers "all roles that have been assigned to the user on
+ * resources, including organization-level and sub-resource roles". The emulator stores these
+ * roles on the membership, so the assignments are derived when they are read, and each id is
+ * stable for as long as the membership holds the role. A slug that names no role row (the
+ * built-in `member` and `admin` of an unseeded store) derives nothing.
+ */
+function organizationRoleAssignments(
+  ws: WorkOSStore,
+  membership: WorkOSOrganizationMembership,
+): WorkOSRoleAssignment[] {
+  const organization = ws.organizations.get(membership.organization_id);
+  if (!organization) return [];
+  const root = findOrCreateOrganizationResource(ws, organization);
+  return membershipRoleSlugs(ws, membership).flatMap((slug) => {
+    const role = resolvePrimaryRole(ws, membership.organization_id, slug);
+    if (!role) return [];
+    return [
+      {
+        id: organizationRoleAssignmentId(membership.id, role.id),
+        object: 'role_assignment' as const,
+        organization_membership_id: membership.id,
+        role_id: role.id,
+        role_slug: role.slug,
+        resource_id: root.id,
+        resource_external_id: root.external_id,
+        resource_type_slug: root.resource_type_slug,
+        created_at: membership.created_at,
+        updated_at: membership.updated_at,
+      },
+    ];
+  });
+}
+
+function organizationRoleAssignmentId(membershipId: string, roleId: string): string {
+  return `${ID_PREFIXES.role_assignment}_${membershipId}_${roleId}`;
+}
+
+// Every assignment the listings show for a membership: its organization-level roles, then its
+// resource-scoped and group-derived assignments. The permission checks read the membership's
+// roles themselves, so they keep using membershipRoleAssignments.
+function listedRoleAssignments(ws: WorkOSStore, membershipId: string): WorkOSRoleAssignment[] {
+  const membership = ws.organizationMemberships.get(membershipId);
+  if (!membership) return [];
+  return [...organizationRoleAssignments(ws, membership), ...membershipRoleAssignments(ws, membershipId)];
+}
+
+/**
+ * Take an organization-level role from a membership. A membership always holds at least one
+ * role, so one that loses its last role falls back to the default role, as production does for
+ * a membership with no other role set.
+ */
+function removeOrganizationRole(ws: WorkOSStore, membership: WorkOSOrganizationMembership, slug: string): void {
+  const held = membershipRoleSlugs(ws, membership);
+  if (!held.includes(slug)) return;
+  const remaining = held.filter((other) => other !== slug);
+  ws.organizationMemberships.update(
+    membership.id,
+    membershipRoleFields(ws, membership.organization_id, remaining.length > 0 ? remaining : [DEFAULT_ROLE_SLUG]),
+  );
+}
+
+// The default role production creates with every environment.
+const DEFAULT_ROLE_SLUG = 'member';
 
 // Resolve the resource a request body targets: resource_id, or
 // resource_external_id + resource_type_slug. Returns null when the body names
@@ -410,7 +482,7 @@ export function authorizationCheckRoutes(ctx: RouteContext): void {
       ? resolveResourceTarget(ws, Object.fromEntries(url.searchParams), membership.organization_id)
       : null;
     const result = cursorPaginate(
-      membershipRoleAssignments(ws, membershipId).filter(
+      listedRoleAssignments(ws, membershipId).filter(
         (assignment) => !hasResource || assignment.resource_id === resource?.id,
       ),
       params,
@@ -426,7 +498,7 @@ export function authorizationCheckRoutes(ctx: RouteContext): void {
     const roleSlug = url.searchParams.get('role_slug');
     const assignments = ws.organizationMemberships
       .findBy('organization_id', resource.organization_id)
-      .flatMap((membership) => membershipRoleAssignments(ws, membership.id))
+      .flatMap((membership) => listedRoleAssignments(ws, membership.id))
       .filter(
         (assignment) => assignment.resource_id === resource.id && (!roleSlug || assignment.role_slug === roleSlug),
       );
@@ -612,6 +684,13 @@ export function authorizationCheckRoutes(ctx: RouteContext): void {
     const membership = ws.organizationMemberships.get(membershipId);
     if (!membership) throw notFound('UserOrganizationMembership', membershipId);
 
+    // An organization-level role is held on the membership, not stored as an assignment.
+    const organizationRole = organizationRoleAssignments(ws, membership).find((held) => held.id === assignmentId);
+    if (organizationRole) {
+      removeOrganizationRole(ws, membership, organizationRole.role_slug);
+      return c.body(null, 204);
+    }
+
     const assignment = ws.roleAssignments.get(assignmentId);
     if (!assignment || assignment.organization_membership_id !== membershipId) {
       throw notFound('Role Assignment', assignmentId);
@@ -638,6 +717,11 @@ export function authorizationCheckRoutes(ctx: RouteContext): void {
       if (assignment.role_id === role.id && assignment.resource_id === (resource?.id ?? null)) {
         ws.roleAssignments.delete(assignment.id);
       }
+    }
+    // On the organization's root, the role is also one the membership itself holds. Match the
+    // resolved role, as above: the slug on the membership names the same shadowing role.
+    if (resource?.resource_type_slug === 'organization' && resource.parent_resource_id === null) {
+      removeOrganizationRole(ws, membership, role.slug);
     }
     return c.body(null, 204);
   });

@@ -148,9 +148,81 @@ describe('Authorization check + role assignment routes', () => {
     const res = await req(`/authorization/organization_memberships/${membership.id}/role_assignments`);
     expect(res.status).toBe(200);
     const body = await json(res);
-    expect(body.data.length).toBe(1);
-    expect(body.data[0].role_id).toBe(adminRole.id);
-    expect(body.data[0].organization_membership_id).toBe(membership.id);
+    // The membership's own role is an assignment on the organization root, as production lists it.
+    expect(body.data.map((a: any) => [a.role.slug, a.resource.resource_type_slug])).toEqual([
+      ['editor', 'organization'],
+      ['admin-role', null],
+    ]);
+    expect(body.data[1].role_id).toBe(adminRole.id);
+    expect(body.data.every((a: any) => a.organization_membership_id === membership.id)).toBe(true);
+  });
+
+  it('lists each organization-level role of a membership on the organization root', async () => {
+    const { membership, org } = await setup();
+    await req(`/user_management/organization_memberships/${membership.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ role_slugs: ['editor', 'admin-role'] }),
+    });
+    const root = (await json(await req(`/authorization/resources?organization_id=${org.id}`))).data.find(
+      (resource: any) => resource.resource_type_slug === 'organization',
+    );
+
+    const first = await json(await req(`/authorization/organization_memberships/${membership.id}/role_assignments`));
+    const again = await json(await req(`/authorization/organization_memberships/${membership.id}/role_assignments`));
+
+    expect(first.data.map((a: any) => [a.role.slug, a.resource.id, a.source.type]).sort()).toEqual([
+      ['admin-role', root.id, 'direct'],
+      ['editor', root.id, 'direct'],
+    ]);
+    expect(again.data.map((a: any) => a.id)).toEqual(first.data.map((a: any) => a.id));
+  });
+
+  it('takes an organization-level role from the membership when its assignment is deleted by id', async () => {
+    const { membership } = await setup();
+    const path = `/authorization/organization_memberships/${membership.id}/role_assignments`;
+    await req(`/user_management/organization_memberships/${membership.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({ role_slugs: ['editor', 'admin-role'] }),
+    });
+    const editor = (await json(await req(path))).data.find((a: any) => a.role.slug === 'editor');
+
+    const res = await req(`${path}/${editor.id}`, { method: 'DELETE' });
+
+    expect(res.status).toBe(204);
+    const updated = await json(await req(`/user_management/organization_memberships/${membership.id}`));
+    expect(updated.roles).toEqual([{ slug: 'admin-role' }]);
+    expect((await json(await req(path))).data.map((a: any) => a.role.slug)).toEqual(['admin-role']);
+    expect((await req(`${path}/${editor.id}`, { method: 'DELETE' })).status).toBe(404);
+  });
+
+  it('gives a membership the default role when its last organization-level role is removed by slug', async () => {
+    const { membership, org } = await setup();
+
+    const res = await req(`/authorization/organization_memberships/${membership.id}/role_assignments`, {
+      method: 'DELETE',
+      body: JSON.stringify({ role_slug: 'editor', resource_external_id: org.id, resource_type_slug: 'organization' }),
+    });
+
+    expect(res.status).toBe(204);
+    const updated = await json(await req(`/user_management/organization_memberships/${membership.id}`));
+    expect([updated.role, updated.roles]).toEqual([{ slug: 'member' }, [{ slug: 'member' }]]);
+  });
+
+  it('keeps an organization-level role when a removal by slug names another resource', async () => {
+    const { membership, org } = await setup();
+    await req('/authorization/resources', {
+      method: 'POST',
+      body: JSON.stringify({ resource_type_slug: 'doc', external_id: 'doc-1', organization_id: org.id, name: 'doc-1' }),
+    });
+
+    const res = await req(`/authorization/organization_memberships/${membership.id}/role_assignments`, {
+      method: 'DELETE',
+      body: JSON.stringify({ role_slug: 'editor', resource_external_id: 'doc-1', resource_type_slug: 'doc' }),
+    });
+
+    expect(res.status).toBe(204);
+    const updated = await json(await req(`/user_management/organization_memberships/${membership.id}`));
+    expect(updated.roles).toEqual([{ slug: 'editor' }]);
   });
 
   it('creates a role assignment via role_slug (production/SDK contract)', async () => {
@@ -217,7 +289,8 @@ describe('Authorization check + role assignment routes', () => {
     expect(onOrg.id).not.toBe((await json(await assign(onDoc))).id);
 
     const list = await json(await req(`/authorization/organization_memberships/${membership.id}/role_assignments`));
-    expect(list.data.length).toBe(2);
+    // The two grants above, after the membership's own role on the organization root.
+    expect(list.data.length).toBe(3);
   });
 
   it('creates a role assignment scoped to a resource by id', async () => {
@@ -365,10 +438,10 @@ describe('Authorization check + role assignment routes', () => {
     );
     expect(delRes.status).toBe(204);
 
-    // Verify it's gone
+    // Verify it's gone: only the membership's own role is left.
     const listRes = await req(`/authorization/organization_memberships/${membership.id}/role_assignments`);
     const body = await json(listRes);
-    expect(body.data.length).toBe(0);
+    expect(body.data.map((a: any) => a.role.slug)).toEqual(['editor']);
   });
 
   describe('PATCH membership role assignments', () => {
@@ -383,11 +456,18 @@ describe('Authorization check + role assignment routes', () => {
     const admin = () => ({ role_slug: roleSlug, resource_id: resourceId });
     const patch = (body: unknown, target = path) => req(target, { method: 'PATCH', body: JSON.stringify(body) });
 
+    // The grants these tests add and remove. The membership's own role is always listed on the
+    // organization root, and no test here changes it.
     async function assignments() {
       const body: {
-        data: Array<{ id: string; role_id: string; role: { slug: string }; resource: { id: string } }>;
+        data: Array<{
+          id: string;
+          role_id: string;
+          role: { slug: string };
+          resource: { id: string; resource_type_slug: string | null };
+        }>;
       } = await json(await req(path));
-      return body.data;
+      return body.data.filter(({ resource }) => resource.resource_type_slug !== 'organization');
     }
 
     async function assignmentIds() {
