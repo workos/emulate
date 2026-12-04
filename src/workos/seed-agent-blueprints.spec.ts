@@ -87,7 +87,13 @@ describe('Seeding agent blueprints', () => {
     const login = await fetch(`${emulator.url}/user_management/authenticate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'password', email: 'alice@acme.com', password: 'test123' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: emulator!.apiKey,
+        grant_type: 'password',
+        email: 'alice@acme.com',
+        password: 'test123',
+      }),
     });
     expect(login.status).toBe(200);
     const { access_token } = (await login.json()) as { access_token: string };

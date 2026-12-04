@@ -52,7 +52,13 @@ const emulator = await createEmulator({ port: 0 });
 await fetch(`${emulator.url}/user_management/authenticate`, {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ grant_type: 'password', email: 'test@example.com', password: 'secret' }),
+  body: JSON.stringify({
+    client_id: 'client_test',
+    client_secret: emulator.apiKey,
+    grant_type: 'password',
+    email: 'test@example.com',
+    password: 'secret',
+  }),
 });
 // authentication.password_succeeded webhook is delivered
 
@@ -62,7 +68,13 @@ emulator.reset();
 await fetch(`${emulator.url}/user_management/authenticate`, {
   method: 'POST',
   headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ grant_type: 'password', email: 'test@example.com', password: 'secret' }),
+  body: JSON.stringify({
+    client_id: 'client_test',
+    client_secret: emulator.apiKey,
+    grant_type: 'password',
+    email: 'test@example.com',
+    password: 'secret',
+  }),
 });
 // NO authentication.password_succeeded webhook is delivered
 

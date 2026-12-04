@@ -281,6 +281,8 @@ describe('Concurrent Webhook Delivery', () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          client_id: 'client_test',
+          client_secret: emulator.apiKey,
           grant_type: 'password',
           email: 'auth1@example.com',
           password: 'correct-horse-battery',
@@ -290,6 +292,8 @@ describe('Concurrent Webhook Delivery', () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          client_id: 'client_test',
+          client_secret: emulator.apiKey,
           grant_type: 'password',
           email: 'auth2@example.com',
           password: 'correct-horse-battery',
