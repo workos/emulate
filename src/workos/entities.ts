@@ -522,8 +522,8 @@ export interface WorkOSAuthenticationChallenge extends Entity, OneTimeCodeState 
   factor_id: string;
   expires_at: string;
   /**
-   * The code the challenge accepts. Production derives a TOTP code from the factor's secret;
-   * the emulator mints one at challenge time instead, so a test reads it off the store.
+   * A code the challenge accepts besides the TOTP code derived from the factor's secret, which
+   * production alone accepts: minted at challenge time, so a test can read it off the store.
    */
   code: string;
 }

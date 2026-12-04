@@ -44,6 +44,7 @@ import {
   touchFactorVerified,
   verifiedAuthFactors,
   verifyOneTimeCode,
+  verifyChallengeCode,
   type OneTimeCodeOutcome,
 } from '../helpers.js';
 import { renderConfiguredJwtTemplate } from '../jwt-template.js';
@@ -708,7 +709,7 @@ export function authRoutes(ctx: RouteContext): void {
         if (pending && unspentCode !== null) {
           // The mfa-totp grant's verdict and failure, with a spent challenge — expired, or
           // locked after three misses — replaced by a fresh one, as this page can issue it.
-          const outcome = verifyOneTimeCode(ws.authChallenges, pending, unspentCode);
+          const outcome = verifyChallengeCode(ws, pending, unspentCode);
           if (outcome === 'invalid') {
             failStep('MFA', oneTimeCodeError(outcome, pending.id));
             return challengePage('Incorrect code. Try again.');
@@ -1663,10 +1664,10 @@ export function authRoutes(ctx: RouteContext): void {
             'user_mismatch',
           );
         }
-        // The stored code stands in for the TOTP production derives from the factor's secret;
-        // the verdict and the failures around it — expired, already used, three misses — are
-        // production's, naming the challenge rather than an email.
-        const outcome = verifyOneTimeCode(ws.authChallenges, challenge, code);
+        // A TOTP code from the factor's secret verifies, as production's does, and so does the
+        // code stored on the challenge; the verdict and the failures around it — expired, already
+        // used, three misses — are production's, naming the challenge rather than an email.
+        const outcome = verifyChallengeCode(ws, challenge, code);
         if (outcome !== 'valid') {
           failAuth(
             'MFA',

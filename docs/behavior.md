@@ -293,14 +293,14 @@ silently. Removing a user from a group emits `dsync.group.user_removed`.
 
 ## Multi-Factor Auth
 
-TOTP codes are accepted without verifying the shared secret. A challenge is verified under the
+A TOTP code computed from the factor's `totp.secret` verifies a challenge, at `POST /auth/challenges/{id}/verify`, on the `mfa-totp` grant and on the hosted login page, with production's parameters (otplib's defaults: HMAC-SHA1, six digits, 30-second steps, one step of drift either way), so a client using otplib, speakeasy or an authenticator app completes enrollment and signs in as it does live. The six-digit code the emulator stores on the challenge when it creates it verifies too, as the convenience for a test that reads it off the store. Production also refuses a code reused across challenges within its window; the emulator does not. A challenge is verified under the
 [one-time-code rules](#one-time-codes-are-single-use-latest-only-and-lock-after-three-misses):
 single-use, locked after three wrong codes, and — since a challenge is named by its id — not
 retired when another is issued.
 
 ### Enrolled means verified
 
-`POST /user_management/users/{id}/auth_factors` creates the factor and the enrollment challenge that completes it, and until that challenge is verified at `POST /auth/challenges/{id}/verify` the factor is not enrolled: `GET /user_management/users/{id}/auth_factors` lists verified factors only, and the `password` grant — and the hosted login page — challenges a second factor only when the user has one. A test that wants the `mfa_challenge` step enrolls, reads the enrollment challenge's code off the store (a TOTP code is delivered nowhere), verifies it, and then signs in; an enrollment abandoned at the QR code changes nothing about how the user signs in, as it does live. Seeded `totp: true` factors come up verified.
+`POST /user_management/users/{id}/auth_factors` creates the factor and the enrollment challenge that completes it, and until that challenge is verified at `POST /auth/challenges/{id}/verify` the factor is not enrolled: `GET /user_management/users/{id}/auth_factors` lists verified factors only, and the `password` grant — and the hosted login page — challenges a second factor only when the user has one. A test that wants the `mfa_challenge` step enrolls, verifies the enrollment challenge with a code computed from the returned `totp.secret` (or read off the store), and then signs in; an enrollment abandoned at the QR code changes nothing about how the user signs in, as it does live. Seeded `totp: true` factors come up verified.
 
 ## FGA / Authorization
 

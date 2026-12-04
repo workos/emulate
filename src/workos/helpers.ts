@@ -1,4 +1,4 @@
-import { randomBytes, randomInt, createHash } from 'node:crypto';
+import { randomBytes, randomInt, createHash, createHmac } from 'node:crypto';
 import { isIPv6 } from 'node:net';
 import { domainToASCII } from 'node:url';
 import {
@@ -430,8 +430,85 @@ export function newTotp(issuer: string, user: string, secret?: string): WorkOSAu
   };
 }
 
+/** RFC 4648 Base32 (no padding needed), the encoding authenticator apps take a TOTP secret in. */
+export function base32Decode(secret: string): Buffer {
+  const clean = secret.toUpperCase().replace(/=+$/, '');
+  const bytes: number[] = [];
+  let bits = 0;
+  let value = 0;
+  for (const char of clean) {
+    const index = BASE32_ALPHABET.indexOf(char);
+    if (index < 0) throw new Error(`Invalid Base32 character: ${char}`);
+    value = (value << 5) | index;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+/** Production's TOTP parameters: otplib's authenticator defaults, with a window of one step. */
+export const TOTP_STEP_SECONDS = 30;
+export const TOTP_DIGITS = 6;
+export const TOTP_WINDOW_STEPS = 1;
+
+/**
+ * The RFC 6238 code for `secret` at `at` (milliseconds): HMAC-SHA1 over the step counter,
+ * dynamically truncated to six digits — what otplib's `authenticator.generate` computes for the
+ * secret the enrollment returned, and what an authenticator app shows for its QR code.
+ */
+export function totpCode(secret: string, at = Date.now()): string {
+  const counter = Math.floor(at / 1000 / TOTP_STEP_SECONDS);
+  const message = Buffer.alloc(8);
+  message.writeBigUInt64BE(BigInt(counter));
+  const digest = createHmac('sha1', base32Decode(secret)).update(message).digest();
+  const offset = digest[digest.length - 1]! & 0x0f;
+  const binary =
+    ((digest[offset]! & 0x7f) << 24) |
+    ((digest[offset + 1]! & 0xff) << 16) |
+    ((digest[offset + 2]! & 0xff) << 8) |
+    (digest[offset + 3]! & 0xff);
+  return String(binary % 10 ** TOTP_DIGITS).padStart(TOTP_DIGITS, '0');
+}
+
+/**
+ * Whether `code` is the secret's code for the current step or one either side of it, the drift
+ * production's `TotpAuthenticator` allows (`window: 1`). A malformed secret matches nothing.
+ */
+export function totpCodeMatches(secret: string, code: string, at = Date.now()): boolean {
+  if (!/^\d{6}$/.test(code)) return false;
+  try {
+    for (let drift = -TOTP_WINDOW_STEPS; drift <= TOTP_WINDOW_STEPS; drift++) {
+      if (totpCode(secret, at + drift * TOTP_STEP_SECONDS * 1000) === code) return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+/**
+ * Verify a code against an authentication challenge the way production does: a TOTP code
+ * computed from the factor's secret verifies, so a client with otplib or an authenticator app
+ * completes enrollment and the mfa-totp grant. The code the emulator stored on the challenge at
+ * its creation verifies too, as the convenience for tests that read it off the store. Either
+ * way the verdict and the failures around it — already used, locked, expired, three misses —
+ * come from the one-time-code rules.
+ */
+export function verifyChallengeCode(
+  ws: WorkOSStore,
+  challenge: WorkOSAuthenticationChallenge,
+  code: string,
+): OneTimeCodeOutcome {
+  const factor = ws.authFactors.get(challenge.factor_id);
+  const derived = factor?.type === 'totp' && totpCodeMatches(factor.totp.secret, code);
+  return verifyOneTimeCode(ws.authChallenges, challenge, derived ? challenge.code : code);
+}
+
 // ponytail: a valid 1×1 PNG, not a scannable code — the spec requires the field and SDKs require a
-// string, and the emulator never checks a real TOTP code. Add a QR encoder if a consumer's UI
+// string. Add a QR encoder if a consumer's UI
 // test needs to scan it; `uri` already carries everything the code would.
 const TOTP_QR_CODE =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
