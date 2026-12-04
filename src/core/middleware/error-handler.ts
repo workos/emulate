@@ -119,8 +119,23 @@ export class PlainApiError extends WorkOSApiError {
   }
 }
 
+/**
+ * The 400 Nest's stock `ValidationPipe` (`@nestjs/common`) renders when a query or body fails:
+ * `{ message: [<one line per failed constraint>], error: 'Bad Request' }`, no `code`. A few
+ * production controllers use that pipe instead of the API's own, whose failures are 422s.
+ */
+export class NestValidationError extends WorkOSApiError {
+  constructor(readonly messages: string[]) {
+    super(400, messages.join('; '), 'bad_request');
+    this.name = 'NestValidationError';
+  }
+}
+
 export function createApiErrorHandler(): ErrorHandler {
   return (err, c) => {
+    if (err instanceof NestValidationError) {
+      return c.json({ message: err.messages, error: 'Bad Request' }, 400);
+    }
     if (err instanceof OauthApiError) {
       return c.json(
         { error: err.code, ...(err.message ? { error_description: err.message } : {}) },
