@@ -366,7 +366,12 @@ describe('Standalone Connect', () => {
       const res = await server.app.request('/user_management/authenticate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ grant_type: 'authorization_code', client_id: clientId, code }),
+        body: JSON.stringify({
+          grant_type: 'authorization_code',
+          client_id: clientId,
+          client_secret: 'sk_test_default',
+          code,
+        }),
       });
       expect(res.status).toBe(400);
       expect((await json(res)).error).toBe('invalid_grant');

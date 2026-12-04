@@ -80,7 +80,7 @@ Finish the sign-in by exchanging that token for a session scoped to the chosen o
 ```bash
 curl -X POST http://localhost:4100/user_management/authenticate \
   -H "Content-Type: application/json" \
-  -d '{"grant_type":"urn:workos:oauth:grant-type:organization-selection","pending_authentication_token":"pending_...","organization_id":"org_..."}'
+  -d '{"client_id":"client_...","client_secret":"sk_test_default","grant_type":"urn:workos:oauth:grant-type:organization-selection","pending_authentication_token":"pending_...","organization_id":"org_..."}'
 ```
 
 Only `active` memberships count — an unaccepted invitation or a deactivated member is never selected. Passing `invitation_token` to the `authorization_code`, `password`, or Magic Auth grants accepts the invitation as part of the login, joining the user to the invited organization and scoping the session to it, so there is no selection step; a token that is unknown, expired, or already used is rejected with `invitation_invalid`, and one addressed to somebody else with `invitation_cannot_be_used_for_email`. Once a session exists, only an explicit `organization_id` on a refresh (`switchToOrganization`) moves it between organizations — and only into one the user is an active member of. A refresh naming an organization the user does not belong to, or belongs to inactively, answers `{"error": "organization_membership_not_found", "error_description": "User is not a member of the organization."}`; one naming an organization that does not exist answers `organization_not_found`. Neither rotates the token, and a switch that succeeds mints the membership's `role`, `roles` and `permissions` the way a fresh login would.
@@ -106,7 +106,7 @@ The gate creates an email verification, so the code arrives on the `email_verifi
 ```bash
 curl -X POST http://localhost:4100/user_management/authenticate \
   -H "Content-Type: application/json" \
-  -d '{"grant_type":"urn:workos:oauth:grant-type:email-verification:code","pending_authentication_token":"pending_...","code":"123456"}'
+  -d '{"client_id":"client_...","client_secret":"sk_test_default","grant_type":"urn:workos:oauth:grant-type:email-verification:code","pending_authentication_token":"pending_...","code":"123456"}'
 ```
 
 The resulting session records the method that was gated (`password`), not the verification step. The pending token is the only way to name the user: production's request schema for this grant has no `user_id`, so the emulator reads none either, and a request without the token is a malformed one (`invalid_request`). Fixtures that sign in with a password want `email_verified: true`, in a seed file or on `POST /user_management/users`.
@@ -156,23 +156,43 @@ The emulator issues a new refresh token on every refresh and retires the one you
 
 `/user_management/authenticate` mints access tokens whose `exp` is 300 seconds after `iat`, on every grant and every refresh: production's default "Access token duration" on the application's Sessions tab. Earlier emulator versions minted an hour. The seed's [`sessionSettings`](seeding.md#session-settings) changes the figure the way the dashboard does; nothing at runtime can, and a JWT template may not set `exp`.
 
+### Client credentials
+
+Production guards `POST /user_management/authenticate` before it validates the body or any grant
+reads it, in this order: `client_id`, PKCE, `client_secret`, then the verdict on whether anything
+credentialed the request. The emulator runs the same four checks:
+
+| Check           | Rule                                                                                                                                                                                                                                                                                                                                                    |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `client_id`     | Required: missing is `400 invalid_request` "Missing required parameter: client_id.". Any value in the `client_` form names the emulator's one environment; anything else is `400 invalid_client` "Invalid client id.", what production answers for an id it cannot resolve to an application.                                                           |
+| PKCE            | A code minted against a `code_challenge` redeems only with the verifier that reproduces it, and a verifier sent for a code without a challenge, an unknown code included, is refused too: `400 invalid_grant` "Invalid code verifier.", before the grant runs, so the code is not spent and no authentication event is recorded.                        |
+| `client_secret` | When sent, it has to be an API key the emulator accepts for `Authorization: Bearer`, unexpired; any other value is `400 invalid_client` "Invalid client secret.".                                                                                                                                                                                       |
+| Verdict         | The request passes with a valid secret, a verified PKCE verifier, or a `refresh_token` or `device_code` grant, which are credentials of their own. Anything else is `400 invalid_client` "Invalid client secret.", production's wording for a missing secret as well as a wrong one. An API key in the `Authorization` header does not stand in for it. |
+
+Hosted AuthKit's `/x/authkit/users/authenticate` is guarded by its own session bearer in production,
+which the emulator does not model: that alias authenticates with the API key and skips the client
+checks.
+
 ### Authentication failure shapes
 
 `POST /user_management/authenticate` does not use one error shape for every failure. Which shape you get depends on the failure, not only on the grant: any malformed request is OAuth-shaped, and among credential failures three grants are OAuth-shaped and the rest plain.
 
-| Failure                                                                      | Body                                                                                                                          | Node SDK raises                |
-| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| `grant_type` outside production's public list, legacy names too              | `{"code": "invalid_request_parameters", "message": "…", "errors": […]}` (422)                                                 | `UnprocessableEntityException` |
-| Malformed request — missing parameter, any grant                             | `{"error": "invalid_request", "error_description": "…"}`                                                                      | `OauthException`               |
-| `authorization_code` — unknown, expired, bad verifier, user gone             | `{"error": "invalid_grant", "error_description": "…"}`                                                                        | `OauthException`               |
-| `refresh_token` — unknown, expired, already exchanged, user gone             | `{"error": "invalid_grant", "error_description": "…"}`                                                                        | `OauthException`               |
-| `refresh_token` — switch to an organization the user is not in               | `{"error": "organization_membership_not_found\|organization_not_found", …}`                                                   | `OauthException`               |
-| Device code — pending, expired, unknown, or user deleted                     | `{"error": "authorization_pending\|expired_token\|invalid_grant", …}`                                                         | `OauthException`               |
-| `password` — wrong password                                                  | `{"code": "invalid_credentials", "message": "…"}` (400)                                                                       | `GenericServerException`       |
-| Magic Auth, email verification, MFA — wrong, expired, reused, or locked code | `{"code": "invalid_one_time_code\|one_time_code_expired\|one_time_code_previously_used\|one_time_code_too_many_attempts", …}` | `GenericServerException`       |
-| Pending token spent on a grant other than its own                            | `{"message": "…"}` (400, no `code`)                                                                                           | `GenericServerException`       |
-| `mfa-totp` — challenge belongs to another user                               | `{"code": "user_mismatch", "message": "…"}` (400)                                                                             | `GenericServerException`       |
-| Step-up (MFA, org selection, email verification)                             | `{"code": "…", "message": "…"}` (403)                                                                                         | `AuthenticationException`      |
+| Failure                                                                                       | Body                                                                                                                          | Node SDK raises                |
+| --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| `grant_type` outside production's public list, legacy names too                               | `{"code": "invalid_request_parameters", "message": "…", "errors": […]}` (422)                                                 | `UnprocessableEntityException` |
+| `client_id` missing                                                                           | `{"error": "invalid_request", "error_description": "Missing required parameter: client_id."}`                                 | `OauthException`               |
+| `client_id` not a client id; `client_secret` missing, wrong, or expired                       | `{"error": "invalid_client", "error_description": "…"}`                                                                       | `OauthException`               |
+| `authorization_code` — `code_verifier` wrong, missing, or sent for a code without a challenge | `{"error": "invalid_grant", "error_description": "Invalid code verifier."}`                                                   | `OauthException`               |
+| Malformed request — missing parameter, any grant                                              | `{"error": "invalid_request", "error_description": "…"}`                                                                      | `OauthException`               |
+| `authorization_code` — unknown, expired, user gone                                            | `{"error": "invalid_grant", "error_description": "…"}`                                                                        | `OauthException`               |
+| `refresh_token` — unknown, expired, already exchanged, user gone                              | `{"error": "invalid_grant", "error_description": "…"}`                                                                        | `OauthException`               |
+| `refresh_token` — switch to an organization the user is not in                                | `{"error": "organization_membership_not_found\|organization_not_found", …}`                                                   | `OauthException`               |
+| Device code — pending, expired, unknown, or user deleted                                      | `{"error": "authorization_pending\|expired_token\|invalid_grant", …}`                                                         | `OauthException`               |
+| `password` — wrong password                                                                   | `{"code": "invalid_credentials", "message": "…"}` (400)                                                                       | `GenericServerException`       |
+| Magic Auth, email verification, MFA — wrong, expired, reused, or locked code                  | `{"code": "invalid_one_time_code\|one_time_code_expired\|one_time_code_previously_used\|one_time_code_too_many_attempts", …}` | `GenericServerException`       |
+| Pending token spent on a grant other than its own                                             | `{"message": "…"}` (400, no `code`)                                                                                           | `GenericServerException`       |
+| `mfa-totp` — challenge belongs to another user                                                | `{"code": "user_mismatch", "message": "…"}` (400)                                                                             | `GenericServerException`       |
+| Step-up (MFA, org selection, email verification)                                              | `{"code": "…", "message": "…"}` (403)                                                                                         | `AuthenticationException`      |
 
 `password` is an RFC 6749 grant, but production fails its credentials with the plain shape, so the emulator does too — while a `password` request that omits a parameter still answers `invalid_request` OAuth-style. Both halves come from the spec, whose authenticate 400 lists `invalid_request` and `invalid_grant` only as `{error, error_description}` and `invalid_credentials` and the one-time-code errors only as `{code, message}`. A `grant_type` production does not list fails body validation there before any grant runs, and the emulator answers with the same 422: `invalid_request_parameters`, with one `grant_type_required` error whose message spells out the accepted list. The legacy `urn:workos:oauth:grant-type:magic-auth` and `urn:workos:oauth:grant-type:email-verification` names (without the `:code` suffix) are outside that list and fail the same way. A grant production does list but the emulator does not implement — the Radar challenges and email completion — is reported as `invalid_request` rather than `unsupported_grant_type`, which the spec gives to `/sso/token` alone.
 

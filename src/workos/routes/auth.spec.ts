@@ -35,7 +35,13 @@ describe('Auth routes', () => {
     app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'refresh_token', refresh_token: refreshToken, ...extra }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'refresh_token',
+        refresh_token: refreshToken,
+        ...extra,
+      }),
     });
 
   // Verified by default: the password grant gates an unverified mailbox with
@@ -150,6 +156,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:magic-auth:code',
         code,
         email,
@@ -184,6 +192,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'password',
         email: 'pass@test.com',
         password: 'correct-horse-battery',
@@ -206,6 +216,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'password',
         email: 'bad@test.com',
         password: 'wrong',
@@ -234,7 +246,14 @@ describe('Auth routes', () => {
           body: JSON.stringify({ email, password: 'correct-horse-battery' }),
         }),
       );
-      const res = await post({ grant_type: 'password', email, password: 'correct-horse-battery', ...extra });
+      const res = await post({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'password',
+        email,
+        password: 'correct-horse-battery',
+        ...extra,
+      });
       return { user, res, body: await json(res) };
     }
 
@@ -259,6 +278,8 @@ describe('Auth routes', () => {
 
       // Exactly what serializeAuthenticateWithEmailVerificationOptions sends: no user_id.
       const res = await post({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:email-verification:code',
         pending_authentication_token: body.pending_authentication_token,
         code: verification.code,
@@ -273,6 +294,8 @@ describe('Auth routes', () => {
 
       // The token is one-time: a replay finds nothing to resolve the user from.
       const replay = await post({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:email-verification:code',
         pending_authentication_token: body.pending_authentication_token,
         code: verification.code,
@@ -294,6 +317,8 @@ describe('Auth routes', () => {
       const invitation = await invite('invited@test.com', org.id, 'admin');
       const body = await json(
         await post({
+          client_id: 'client_test',
+          client_secret: 'sk_test_auth',
           grant_type: 'password',
           email: 'invited@test.com',
           password: 'correct-horse-battery',
@@ -306,6 +331,8 @@ describe('Auth routes', () => {
 
       const verification = await json(await req(`/user_management/email_verification/${body.email_verification_id}`));
       const res = await post({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:email-verification:code',
         pending_authentication_token: body.pending_authentication_token,
         code: verification.code,
@@ -323,7 +350,12 @@ describe('Auth routes', () => {
         await req(`/user_management/users/${user.id}/email_verification/send`, { method: 'POST' }),
       );
 
-      const missing = await post({ grant_type: 'urn:workos:oauth:grant-type:email-verification:code', code: '123456' });
+      const missing = await post({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'urn:workos:oauth:grant-type:email-verification:code',
+        code: '123456',
+      });
       expect(missing.status).toBe(400);
       expect(await json(missing)).toEqual({
         error: 'invalid_request',
@@ -333,6 +365,8 @@ describe('Auth routes', () => {
       // Production's request schema for this grant has no user_id, so a call that leaned on one
       // against the emulator would fail there: it is not read here either.
       const byId = await post({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:email-verification:code',
         user_id: user.id,
         code: verification.code,
@@ -354,6 +388,8 @@ describe('Auth routes', () => {
       const second = joinOrg(user.id, 'Step Two');
 
       const skipped = await post({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:organization-selection',
         pending_authentication_token: gate.pending_authentication_token,
         organization_id: second.id,
@@ -367,6 +403,8 @@ describe('Auth routes', () => {
 
       // The MFA grant will not take it either.
       const asMfa = await post({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:mfa-totp',
         pending_authentication_token: gate.pending_authentication_token,
         authentication_challenge_id: 'auth_challenge_whatever',
@@ -379,6 +417,8 @@ describe('Auth routes', () => {
 
       // Neither refusal spent the token: the step it was issued for still completes.
       const res = await post({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:email-verification:code',
         pending_authentication_token: gate.pending_authentication_token,
         code: verification.code,
@@ -392,6 +432,8 @@ describe('Auth routes', () => {
     // code sent to the user is compared.
     const verifyWith = (token: string, code: string) =>
       post({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:email-verification:code',
         pending_authentication_token: token,
         code,
@@ -418,6 +460,8 @@ describe('Auth routes', () => {
       const verification = await json(await req(`/user_management/email_verification/${body.email_verification_id}`));
       const attempt = (code: string) =>
         post({
+          client_id: 'client_test',
+          client_secret: 'sk_test_auth',
           grant_type: 'urn:workos:oauth:grant-type:email-verification:code',
           pending_authentication_token: body.pending_authentication_token,
           code,
@@ -440,6 +484,8 @@ describe('Auth routes', () => {
       expect(
         (
           await post({
+            client_id: 'client_test',
+            client_secret: 'sk_test_auth',
             grant_type: 'urn:workos:oauth:grant-type:email-verification:code',
             pending_authentication_token: body.pending_authentication_token,
             code: fresh,
@@ -505,6 +551,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'authorization_code',
         code,
       }),
@@ -545,7 +593,12 @@ describe('Auth routes', () => {
     const tokenRes = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'authorization_code',
+        code,
+      }),
     });
     expect(tokenRes.status).toBe(200);
     const body = await json(tokenRes);
@@ -593,7 +646,12 @@ describe('Auth routes', () => {
     const tokenRes = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'authorization_code',
+        code,
+      }),
     });
     const body = await json(tokenRes);
     expect(body.user.email).toBe('second@test.com');
@@ -624,7 +682,13 @@ describe('Auth routes', () => {
     const authRes = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'password', email: 'refresh@test.com', password: 'correct-horse-battery' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'password',
+        email: 'refresh@test.com',
+        password: 'correct-horse-battery',
+      }),
     });
     const authBody = await json(authRes);
     const oldRefresh = authBody.refresh_token;
@@ -635,7 +699,12 @@ describe('Auth routes', () => {
     const refreshRes = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'refresh_token', refresh_token: oldRefresh }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'refresh_token',
+        refresh_token: oldRefresh,
+      }),
     });
     expect(refreshRes.status).toBe(200);
     const refreshBody = await json(refreshRes);
@@ -879,7 +948,12 @@ describe('Auth routes', () => {
     const res = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'refresh_token', refresh_token: 'bogus_token' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'refresh_token',
+        refresh_token: 'bogus_token',
+      }),
     });
     expect(res.status).toBe(400);
     const body = await json(res);
@@ -897,7 +971,12 @@ describe('Auth routes', () => {
     const res = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'refresh_token', refresh_token: auth.refresh_token }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'refresh_token',
+        refresh_token: auth.refresh_token,
+      }),
     });
     expect(res.status).toBe(400);
     expect(await json(res)).toEqual({ error: 'invalid_grant', error_description: 'Refresh token has expired.' });
@@ -911,7 +990,12 @@ describe('Auth routes', () => {
     const res = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'refresh_token', refresh_token: auth.refresh_token }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'refresh_token',
+        refresh_token: auth.refresh_token,
+      }),
     });
     expect(res.status).toBe(400);
     const body = await json(res);
@@ -922,7 +1006,12 @@ describe('Auth routes', () => {
     const res = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code: 'bogus' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'authorization_code',
+        code: 'bogus',
+      }),
     });
     expect(res.status).toBe(400);
     const body = await json(res);
@@ -950,7 +1039,12 @@ describe('Auth routes', () => {
     const res = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'authorization_code',
+        code,
+      }),
     });
     expect(res.status).toBe(400);
     expect(await json(res)).toEqual({
@@ -977,7 +1071,12 @@ describe('Auth routes', () => {
     const res = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'authorization_code',
+        code,
+      }),
     });
     expect(res.status).toBe(400);
     expect(await json(res)).toEqual({
@@ -1009,20 +1108,29 @@ describe('Auth routes', () => {
       app.request('/user_management/authenticate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ client_id: 'client_test', client_secret: 'sk_test_auth', ...payload }),
       });
 
     const noGrant = await post({ code: 'whatever' });
     expect(noGrant.status).toBe(400);
     expect(await json(noGrant)).toEqual({ error: 'invalid_request', error_description: 'grant_type is required.' });
 
-    const noCode = await post({ grant_type: 'authorization_code' });
+    const noCode = await post({
+      client_id: 'client_test',
+      client_secret: 'sk_test_auth',
+      grant_type: 'authorization_code',
+    });
     expect(noCode.status).toBe(400);
     expect(await json(noCode)).toEqual({ error: 'invalid_request', error_description: 'code is required.' });
 
     // `password` renders its *credential* failure plain; a missing parameter is a different
     // failure and the spec shapes it the other way.
-    const noPassword = await post({ grant_type: 'password', email: 'nobody@test.com' });
+    const noPassword = await post({
+      client_id: 'client_test',
+      client_secret: 'sk_test_auth',
+      grant_type: 'password',
+      email: 'nobody@test.com',
+    });
     expect(noPassword.status).toBe(400);
     expect(await json(noPassword)).toEqual({
       error: 'invalid_request',
@@ -1032,11 +1140,207 @@ describe('Auth routes', () => {
     // A grant production accepts but the emulator does not implement is the one failure left
     // on this path, and it keeps the spec's code for this endpoint — `unsupported_grant_type`
     // appears only under /sso/token.
-    const unimplemented = await post({ grant_type: 'urn:workos:oauth:grant-type:email-completion' });
+    const unimplemented = await post({
+      client_id: 'client_test',
+      client_secret: 'sk_test_auth',
+      grant_type: 'urn:workos:oauth:grant-type:email-completion',
+    });
     expect(unimplemented.status).toBe(400);
     expect(await json(unimplemented)).toEqual({
       error: 'invalid_request',
       error_description: 'The grant type is not supported: urn:workos:oauth:grant-type:email-completion',
+    });
+  });
+
+  // Production runs its guards before the body is validated or any grant reads it
+  // (USERLAND_AUTHENTICATE_GUARDS): a request names its client, and proves it with a secret, a
+  // PKCE verifier, or a grant that is a credential of its own. The emulator has one environment,
+  // so any id in the `client_` form names it.
+  describe('client credentials', () => {
+    const post = (payload: Record<string, unknown>, extraHeaders: Record<string, string> = {}) =>
+      app.request('/user_management/authenticate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...extraHeaders },
+        body: JSON.stringify(payload),
+      });
+    const password = { grant_type: 'password', email: 'creds@test.com', password: 'correct-horse-battery' };
+    const invalidSecret = { error: 'invalid_client', error_description: 'Invalid client secret.' };
+
+    beforeEach(async () => {
+      await req('/user_management/users', {
+        method: 'POST',
+        body: JSON.stringify({ email: 'creds@test.com', password: 'correct-horse-battery', email_verified: true }),
+      });
+    });
+
+    it('requires client_id before anything else, the body included', async () => {
+      const expected = { error: 'invalid_request', error_description: 'Missing required parameter: client_id.' };
+      const res = await post({ ...password, client_secret: 'sk_test_auth' });
+      expect(res.status).toBe(400);
+      expect(await json(res)).toEqual(expected);
+      // A request with no grant_type either is a client failure first, not a 422.
+      expect(await json(await post({ client_secret: 'sk_test_auth' }))).toEqual(expected);
+    });
+
+    it('refuses a client_id that is not one', async () => {
+      const res = await post({ ...password, client_id: 'not-a-client', client_secret: 'sk_test_auth' });
+      expect(res.status).toBe(400);
+      expect(await json(res)).toEqual({ error: 'invalid_client', error_description: 'Invalid client id.' });
+    });
+
+    it('requires a client_secret the environment knows, and reports a missing one as invalid', async () => {
+      for (const payload of [
+        { ...password, client_id: 'client_test' },
+        { ...password, client_id: 'client_test', client_secret: '' },
+        { ...password, client_id: 'client_test', client_secret: 'sk_test_unknown' },
+        // A plain-object lookup would find Object.prototype's.
+        { ...password, client_id: 'client_test', client_secret: 'constructor' },
+      ]) {
+        const res = await post(payload);
+        expect(res.status).toBe(400);
+        expect(await json(res)).toEqual(invalidSecret);
+      }
+      // An API key in the Authorization header is not the client secret.
+      const bearer = await post({ ...password, client_id: 'client_test' }, { Authorization: 'Bearer sk_test_auth' });
+      expect(await json(bearer)).toEqual(invalidSecret);
+    });
+
+    it('refuses an expired API key as the client secret', async () => {
+      const server = createServer(workosPlugin, {
+        port: 0,
+        baseUrl: 'http://localhost:0',
+        apiKeys: { ...apiKeys, sk_test_old: { environment: 'test', expiresAt: '2000-01-01T00:00:00.000Z' } },
+      });
+      const res = await server.app.request('/user_management/authenticate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...password, client_id: 'client_test', client_secret: 'sk_test_old' }),
+      });
+      expect(res.status).toBe(400);
+      expect(await json(res)).toEqual(invalidSecret);
+    });
+
+    it('lets a refresh_token grant through without a secret, but not with a wrong one', async () => {
+      const signIn = await json(await post({ ...password, client_id: 'client_test', client_secret: 'sk_test_auth' }));
+      const refreshed = await post({
+        grant_type: 'refresh_token',
+        refresh_token: signIn.refresh_token,
+        client_id: 'client_test',
+      });
+      expect(refreshed.status).toBe(200);
+      const next = (await json(refreshed)).refresh_token;
+
+      const wrong = await post({
+        grant_type: 'refresh_token',
+        refresh_token: next,
+        client_id: 'client_test',
+        client_secret: 'sk_test_unknown',
+      });
+      expect(wrong.status).toBe(400);
+      expect(await json(wrong)).toEqual(invalidSecret);
+      // The guard failed before the grant ran, so the token is still live.
+      expect((await post({ grant_type: 'refresh_token', refresh_token: next, client_id: 'client_test' })).status).toBe(
+        200,
+      );
+    });
+
+    it('lets a device_code grant through with the client id alone', async () => {
+      const start = await req('/user_management/authorize/device', {
+        method: 'POST',
+        body: JSON.stringify({ client_id: 'client_device' }),
+      });
+      const { device_code } = await json(start);
+      const res = await post({
+        grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+        device_code,
+        client_id: 'client_device',
+      });
+      // Past the guards: the emulator auto-approves the device with the first user, so the grant
+      // answers a session rather than a client failure.
+      expect(res.status).toBe(200);
+      expect((await json(res)).user.email).toBe('creds@test.com');
+    });
+
+    it('lets a verified PKCE verifier stand in for the secret on authorization_code', async () => {
+      const user = await createUser('pkce-creds@test.com');
+      const verifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
+      getWorkOSStore(store).authCodes.insert({
+        object: 'authorization_code',
+        code: 'pkce-creds',
+        user_id: user.id,
+        organization_id: null,
+        client_id: 'client_test',
+        code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+        code_challenge_method: 'S256',
+        expires_at: new Date(Date.now() + 600_000).toISOString(),
+      } as never);
+
+      const res = await post({
+        grant_type: 'authorization_code',
+        code: 'pkce-creds',
+        code_verifier: verifier,
+        client_id: 'client_test',
+      });
+      expect(res.status).toBe(200);
+    });
+
+    it('refuses a verifier for a code that carries no challenge, an unknown code included', async () => {
+      const user = await createUser('pkce-none@test.com');
+      getWorkOSStore(store).authCodes.insert({
+        object: 'authorization_code',
+        code: 'plain-code',
+        user_id: user.id,
+        organization_id: null,
+        client_id: 'client_test',
+        code_challenge: null,
+        code_challenge_method: null,
+        expires_at: new Date(Date.now() + 600_000).toISOString(),
+      } as never);
+
+      for (const code of ['plain-code', 'unknown-code']) {
+        const res = await post({
+          grant_type: 'authorization_code',
+          code,
+          code_verifier: 'anything',
+          client_id: 'client_test',
+          client_secret: 'sk_test_auth',
+        });
+        expect(res.status).toBe(400);
+        expect(await json(res)).toEqual({ error: 'invalid_grant', error_description: 'Invalid code verifier.' });
+      }
+      // The guard spends nothing.
+      expect(getWorkOSStore(store).authCodes.findOneBy('code', 'plain-code')).toBeDefined();
+    });
+
+    it('checks the verifier before the secret', async () => {
+      const user = await createUser('pkce-order@test.com');
+      getWorkOSStore(store).authCodes.insert({
+        object: 'authorization_code',
+        code: 'pkce-order',
+        user_id: user.id,
+        organization_id: null,
+        client_id: 'client_test',
+        code_challenge: 'a-challenge-no-verifier-will-hash-to',
+        code_challenge_method: 'S256',
+        expires_at: new Date(Date.now() + 600_000).toISOString(),
+      } as never);
+      const res = await post({
+        grant_type: 'authorization_code',
+        code: 'pkce-order',
+        code_verifier: 'wrong',
+        client_id: 'client_test',
+        client_secret: 'sk_test_unknown',
+      });
+      expect(await json(res)).toEqual({ error: 'invalid_grant', error_description: 'Invalid code verifier.' });
+    });
+
+    it("keeps hosted AuthKit's alias on the API key alone", async () => {
+      const res = await app.request('/x/authkit/users/authenticate', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(password),
+      });
+      expect(res.status).toBe(200);
     });
   });
 
@@ -1049,7 +1353,7 @@ describe('Auth routes', () => {
       app.request('/user_management/authenticate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ client_id: 'client_test', client_secret: 'sk_test_auth', ...payload }),
       });
     const expected = {
       code: 'invalid_request_parameters',
@@ -1063,7 +1367,11 @@ describe('Auth routes', () => {
       ],
     };
 
-    const nonsense = await post({ grant_type: 'urn:workos:oauth:grant-type:nonsense' });
+    const nonsense = await post({
+      client_id: 'client_test',
+      client_secret: 'sk_test_auth',
+      grant_type: 'urn:workos:oauth:grant-type:nonsense',
+    });
     expect(nonsense.status).toBe(422);
     expect(await json(nonsense)).toEqual(expected);
 
@@ -1072,6 +1380,8 @@ describe('Auth routes', () => {
       await req('/user_management/magic_auth', { method: 'POST', body: JSON.stringify({ email: user.email }) }),
     );
     const legacyMagic = await post({
+      client_id: 'client_test',
+      client_secret: 'sk_test_auth',
       grant_type: 'urn:workos:oauth:grant-type:magic-auth',
       email: user.email,
       code: magic.code,
@@ -1083,6 +1393,8 @@ describe('Auth routes', () => {
     expect(await json(legacyMagic)).toEqual(expected);
     // Nothing ran: the code is still redeemable under the name production takes.
     const current = await post({
+      client_id: 'client_test',
+      client_secret: 'sk_test_auth',
       grant_type: 'urn:workos:oauth:grant-type:magic-auth:code',
       email: user.email,
       code: magic.code,
@@ -1097,7 +1409,7 @@ describe('Auth routes', () => {
   // A PKCE code's two adjacent failures used to answer in two envelopes: a wrong verifier
   // OAuth-shaped, a missing one plain. Both are OAuth-shaped now, with the codes that name what
   // went wrong — absent is malformed, wrong is a failed grant.
-  it('separates a missing code_verifier from a wrong one without changing envelope', async () => {
+  it('refuses a code bound to a challenge without its verifier, before the grant runs', async () => {
     const user = await createUser('pkce-missing@test.com');
     getWorkOSStore(store).authCodes.insert({
       object: 'authorization_code',
@@ -1113,10 +1425,15 @@ describe('Auth routes', () => {
     const res = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code: 'pkce-needs-verifier' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'authorization_code',
+        code: 'pkce-needs-verifier',
+      }),
     });
     expect(res.status).toBe(400);
-    expect(await json(res)).toEqual({ error: 'invalid_request', error_description: 'code_verifier is required.' });
+    expect(await json(res)).toEqual({ error: 'invalid_grant', error_description: 'Invalid code verifier.' });
   });
 
   /** Request a Magic Auth code for the address, as `POST /user_management/magic_auth` issues it. */
@@ -1127,7 +1444,13 @@ describe('Auth routes', () => {
     app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'urn:workos:oauth:grant-type:magic-auth:code', email, code }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'urn:workos:oauth:grant-type:magic-auth:code',
+        email,
+        code,
+      }),
     });
 
   it('fails a wrong magic auth code with the plain shape and production code string', async () => {
@@ -1229,13 +1552,16 @@ describe('Auth routes', () => {
     const res = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code: 'pkce-code', code_verifier: 'wrong' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'authorization_code',
+        code: 'pkce-code',
+        code_verifier: 'wrong',
+      }),
     });
     expect(res.status).toBe(400);
-    expect(await json(res)).toEqual({
-      error: 'invalid_grant',
-      error_description: "The code 'pkce-code' has expired or is invalid.",
-    });
+    expect(await json(res)).toEqual({ error: 'invalid_grant', error_description: 'Invalid code verifier.' });
   });
 
   it('fails device-code polling OAuth-style at every stage', async () => {
@@ -1249,7 +1575,12 @@ describe('Auth routes', () => {
     const pending = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+        device_code,
+      }),
     });
     expect(pending.status).toBe(400);
     expect(await json(pending)).toEqual({
@@ -1260,7 +1591,12 @@ describe('Auth routes', () => {
     const unknown = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: 'nope' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+        device_code: 'nope',
+      }),
     });
     expect(unknown.status).toBe(400);
     expect(await json(unknown)).toEqual({ error: 'invalid_grant', error_description: 'Invalid device code.' });
@@ -1274,7 +1610,12 @@ describe('Auth routes', () => {
     const expired = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+        device_code,
+      }),
     });
     expect(expired.status).toBe(400);
     expect(await json(expired)).toEqual({
@@ -1302,7 +1643,12 @@ describe('Auth routes', () => {
     const res = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+        device_code,
+      }),
     });
     expect(res.status).toBe(400);
     expect(await json(res)).toEqual({ error: 'invalid_grant', error_description: 'Invalid device code.' });
@@ -1325,6 +1671,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:magic-auth:code',
         email: 'expired@test.com',
         code: '123456',
@@ -1351,7 +1699,12 @@ describe('Auth routes', () => {
     const tokenRes = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'authorization_code',
+        code,
+      }),
     });
     const body = await json(tokenRes);
     expect(body.impersonator).toEqual({ email: 'admin@test.com', reason: 'debugging' });
@@ -1365,7 +1718,12 @@ describe('Auth routes', () => {
     const tokenRes = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'authorization_code',
+        code,
+      }),
     });
     const body = await json(tokenRes);
     expect(body.impersonator).toBeUndefined();
@@ -1388,10 +1746,11 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
         grant_type: 'password',
         email: 'sealed@test.com',
         password: 'correct-horse-battery',
-        client_secret: 'sk_test_secret',
+        client_secret: 'sk_test_auth',
       }),
     });
     const body = await json(res);
@@ -1416,7 +1775,8 @@ describe('Auth routes', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         grant_type: 'password',
-        client_id: 'test_client',
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         email: 'sealed-refresh@test.com',
         password: 'correct-horse-battery',
       }),
@@ -1430,7 +1790,7 @@ describe('Auth routes', () => {
       body: JSON.stringify({
         grant_type: 'refresh_token',
         refresh_token: authBody.refresh_token,
-        client_id: 'test_client',
+        client_id: 'client_test',
         client_secret: 'sk_test_auth',
       }),
     });
@@ -1460,6 +1820,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:magic-auth:code',
         code: magicBody.code,
         email: 'magic@test.com',
@@ -1490,7 +1852,13 @@ describe('Auth routes', () => {
     const password = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'password', email: 123, password: 'whatever' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'password',
+        email: 123,
+        password: 'whatever',
+      }),
     });
     expect(password.status).toBe(400);
     expect((await json(password)).message).toBe('email must be a string');
@@ -1499,6 +1867,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:magic-auth:code',
         code: '123456',
         email: { not: 'a string' },
@@ -1526,7 +1896,13 @@ describe('Auth routes', () => {
     const password = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'password', email: ' padded@x.test ', password: 'correct-horse-battery' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'password',
+        email: ' padded@x.test ',
+        password: 'correct-horse-battery',
+      }),
     });
     expect(password.status).toBe(200);
 
@@ -1598,6 +1974,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:magic-auth:code',
         code: second.code,
         email: 'casing@test.com',
@@ -1645,7 +2023,13 @@ describe('Auth routes', () => {
     const password = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'password', email: 'mixed@case.test', password: 'correct horse' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'password',
+        email: 'mixed@case.test',
+        password: 'correct horse',
+      }),
     });
     expect(password.status).toBe(200);
     expect((await json(password)).user.id).toBe(user.id);
@@ -1689,7 +2073,7 @@ describe('Auth routes', () => {
     // Create device authorization
     const deviceRes = await req('/user_management/authorize/device', {
       method: 'POST',
-      body: JSON.stringify({ client_id: 'test_client' }),
+      body: JSON.stringify({ client_id: 'client_test' }),
     });
     expect(deviceRes.status).toBe(200);
     const deviceBody = await json(deviceRes);
@@ -1701,6 +2085,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
         device_code: deviceBody.device_code,
       }),
@@ -1716,7 +2102,7 @@ describe('Auth routes', () => {
     const res = await local.app.request('/user_management/authorize/device', {
       method: 'POST',
       headers,
-      body: JSON.stringify({ client_id: 'test_client' }),
+      body: JSON.stringify({ client_id: 'client_test' }),
     });
     expect(res.status).toBe(200);
     expect((await json(res)).verification_uri).toBe('http://localhost:9999/user_management/authorize/device/verify');
@@ -1738,7 +2124,7 @@ describe('Auth routes', () => {
         Authorization: 'Bearer sk_test_auth',
         'Content-Type': 'application/x-www-form-urlencoded',
       },
-      body: new URLSearchParams({ client_id: 'test_client' }).toString(),
+      body: new URLSearchParams({ client_id: 'client_test' }).toString(),
     });
     expect(res.status).toBe(200);
     const body = await json(res);
@@ -1750,7 +2136,7 @@ describe('Auth routes', () => {
     await createUser('formgrant@test.com');
     const start = await req('/user_management/authorize/device', {
       method: 'POST',
-      body: JSON.stringify({ client_id: 'test_client' }),
+      body: JSON.stringify({ client_id: 'client_test' }),
     });
     const { device_code } = await json(start);
 
@@ -1758,6 +2144,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
         device_code,
       }).toString(),
@@ -1778,6 +2166,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'password',
         email: 'formpass@test.com',
         password: 'correct-horse-battery',
@@ -1814,6 +2204,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:organization-selection',
         pending_authentication_token: pendingToken,
         organization_id: org.id,
@@ -1845,6 +2237,8 @@ describe('Auth routes', () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          client_id: 'client_test',
+          client_secret: 'sk_test_auth',
           grant_type: 'urn:workos:oauth:grant-type:organization-selection',
           pending_authentication_token: pendingToken,
           organization_id: organizationId,
@@ -1884,7 +2278,13 @@ describe('Auth routes', () => {
     const res = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'password', email, password: 'correct-horse-battery' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'password',
+        email,
+        password: 'correct-horse-battery',
+      }),
     });
     expect(res.status).toBe(403);
     const body = await json(res);
@@ -1905,6 +2305,8 @@ describe('Auth routes', () => {
     const second = joinOrg(user.id, 'Skip Two');
 
     const skipped = await post({
+      client_id: 'client_test',
+      client_secret: 'sk_test_auth',
       grant_type: 'urn:workos:oauth:grant-type:organization-selection',
       pending_authentication_token: challenge.pending_authentication_token,
       organization_id: second.id,
@@ -1918,6 +2320,8 @@ describe('Auth routes', () => {
     // The token survives for the grant it was issued for.
     const stored = getWorkOSStore(store).authChallenges.get(challenge.authentication_challenge.id)!;
     const completed = await post({
+      client_id: 'client_test',
+      client_secret: 'sk_test_auth',
       grant_type: 'urn:workos:oauth:grant-type:mfa-totp',
       pending_authentication_token: challenge.pending_authentication_token,
       authentication_challenge_id: stored.id,
@@ -1935,8 +2339,15 @@ describe('Auth routes', () => {
     expect(selection.code).toBe('organization_selection_required');
 
     for (const payload of [
-      { grant_type: 'urn:workos:oauth:grant-type:email-verification:code', code: '123456' },
       {
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'urn:workos:oauth:grant-type:email-verification:code',
+        code: '123456',
+      },
+      {
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:mfa-totp',
         authentication_challenge_id: 'auth_challenge_whatever',
         code: '123456',
@@ -1960,6 +2371,8 @@ describe('Auth routes', () => {
     // Production compares the challenge's factor's user with the pending token's user before it
     // verifies the code, and consumes neither on a mismatch.
     const res = await post({
+      client_id: 'client_test',
+      client_secret: 'sk_test_auth',
       grant_type: 'urn:workos:oauth:grant-type:mfa-totp',
       pending_authentication_token: challenge.pending_authentication_token,
       authentication_challenge_id: theirs.id,
@@ -1978,6 +2391,8 @@ describe('Auth routes', () => {
     // The right challenge still completes it.
     const mine = ws.authChallenges.get(challenge.authentication_challenge.id)!;
     const completed = await post({
+      client_id: 'client_test',
+      client_secret: 'sk_test_auth',
       grant_type: 'urn:workos:oauth:grant-type:mfa-totp',
       pending_authentication_token: challenge.pending_authentication_token,
       authentication_challenge_id: mine.id,
@@ -2094,30 +2509,40 @@ describe('Auth routes', () => {
     await createUser('cid@test.com');
 
     const authRes = await app.request(
-      '/user_management/authorize?redirect_uri=http://localhost:3000/callback&response_type=code&login_hint=cid@test.com&client_id=test_client',
+      '/user_management/authorize?redirect_uri=http://localhost:3000/callback&response_type=code&login_hint=cid@test.com&client_id=client_test',
     );
     const code = new URL(authRes.headers.get('location')!).searchParams.get('code')!;
     const tokenRes = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code, client_id: 'test_client' }),
+      body: JSON.stringify({
+        grant_type: 'authorization_code',
+        code,
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+      }),
     });
     expect(tokenRes.status).toBe(200);
     const body = await json(tokenRes);
-    expect(decodeJwt(body.access_token).client_id).toBe('test_client');
+    expect(decodeJwt(body.access_token).client_id).toBe('client_test');
   });
 
   it('includes auth_time as a Unix-seconds number on the access token', async () => {
     await createUser('authtime@test.com');
 
     const authRes = await app.request(
-      '/user_management/authorize?redirect_uri=http://localhost:3000/callback&response_type=code&login_hint=authtime@test.com&client_id=test_client',
+      '/user_management/authorize?redirect_uri=http://localhost:3000/callback&response_type=code&login_hint=authtime@test.com&client_id=client_test',
     );
     const code = new URL(authRes.headers.get('location')!).searchParams.get('code')!;
     const tokenRes = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code, client_id: 'test_client' }),
+      body: JSON.stringify({
+        grant_type: 'authorization_code',
+        code,
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+      }),
     });
     expect(tokenRes.status).toBe(200);
     const body = await json(tokenRes);
@@ -2132,13 +2557,18 @@ describe('Auth routes', () => {
     await createUser('authtime-refresh@test.com');
 
     const authRes = await app.request(
-      '/user_management/authorize?redirect_uri=http://localhost:3000/callback&response_type=code&login_hint=authtime-refresh@test.com&client_id=test_client',
+      '/user_management/authorize?redirect_uri=http://localhost:3000/callback&response_type=code&login_hint=authtime-refresh@test.com&client_id=client_test',
     );
     const code = new URL(authRes.headers.get('location')!).searchParams.get('code')!;
     const tokenRes = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code, client_id: 'test_client' }),
+      body: JSON.stringify({
+        grant_type: 'authorization_code',
+        code,
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+      }),
     });
     expect(tokenRes.status).toBe(200);
     const tokenBody = await json(tokenRes);
@@ -2152,7 +2582,7 @@ describe('Auth routes', () => {
       body: JSON.stringify({
         grant_type: 'refresh_token',
         refresh_token: tokenBody.refresh_token,
-        client_id: 'test_client',
+        client_id: 'client_test',
       }),
     });
     expect(refreshRes.status).toBe(200);
@@ -2165,37 +2595,47 @@ describe('Auth routes', () => {
 
     // Authorize with one client_id…
     const authRes = await app.request(
-      '/user_management/authorize?redirect_uri=http://localhost:3000/callback&response_type=code&login_hint=cid-mismatch@test.com&client_id=original_client',
+      '/user_management/authorize?redirect_uri=http://localhost:3000/callback&response_type=code&login_hint=cid-mismatch@test.com&client_id=client_original',
     );
     const code = new URL(authRes.headers.get('location')!).searchParams.get('code')!;
     // …then redeem the code with a different one. The token must carry the originating client.
     const tokenRes = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code, client_id: 'spoofed_client' }),
+      body: JSON.stringify({
+        grant_type: 'authorization_code',
+        code,
+        client_id: 'client_spoofed',
+        client_secret: 'sk_test_auth',
+      }),
     });
     expect(tokenRes.status).toBe(200);
     const body = await json(tokenRes);
     const claims = decodeJwt(body.access_token);
-    expect(claims.client_id).toBe('original_client');
-    expect(claims.aud).toBe('original_client');
+    expect(claims.client_id).toBe('client_original');
+    expect(claims.aud).toBe('client_original');
   });
 
   it('carries the bound client_id across a refresh_token rotation', async () => {
     await createUser('cid-refresh@test.com');
 
     const authRes = await app.request(
-      '/user_management/authorize?redirect_uri=http://localhost:3000/callback&response_type=code&login_hint=cid-refresh@test.com&client_id=original_client',
+      '/user_management/authorize?redirect_uri=http://localhost:3000/callback&response_type=code&login_hint=cid-refresh@test.com&client_id=client_original',
     );
     const code = new URL(authRes.headers.get('location')!).searchParams.get('code')!;
     const tokenRes = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code, client_id: 'original_client' }),
+      body: JSON.stringify({
+        grant_type: 'authorization_code',
+        code,
+        client_id: 'client_original',
+        client_secret: 'sk_test_auth',
+      }),
     });
     expect(tokenRes.status).toBe(200);
     const tokenBody = await json(tokenRes);
-    expect(decodeJwt(tokenBody.access_token).client_id).toBe('original_client');
+    expect(decodeJwt(tokenBody.access_token).client_id).toBe('client_original');
 
     // Refresh with a different client_id — the bound value must persist.
     const refreshRes = await app.request('/user_management/authenticate', {
@@ -2204,12 +2644,12 @@ describe('Auth routes', () => {
       body: JSON.stringify({
         grant_type: 'refresh_token',
         refresh_token: tokenBody.refresh_token,
-        client_id: 'spoofed_client',
+        client_id: 'client_spoofed',
       }),
     });
     expect(refreshRes.status).toBe(200);
     const refreshBody = await json(refreshRes);
-    expect(decodeJwt(refreshBody.access_token).client_id).toBe('original_client');
+    expect(decodeJwt(refreshBody.access_token).client_id).toBe('client_original');
   });
 
   it('includes the RFC 8693 act claim when the session is impersonated', async () => {
@@ -2218,13 +2658,18 @@ describe('Auth routes', () => {
     });
 
     const authRes = await app.request(
-      '/user_management/authorize?redirect_uri=http://localhost:3000/callback&response_type=code&login_hint=impersonated@test.com&client_id=test_client',
+      '/user_management/authorize?redirect_uri=http://localhost:3000/callback&response_type=code&login_hint=impersonated@test.com&client_id=client_test',
     );
     const code = new URL(authRes.headers.get('location')!).searchParams.get('code')!;
     const tokenRes = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code, client_id: 'test_client' }),
+      body: JSON.stringify({
+        grant_type: 'authorization_code',
+        code,
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+      }),
     });
     expect(tokenRes.status).toBe(200);
     const body = await json(tokenRes);
@@ -2238,13 +2683,18 @@ describe('Auth routes', () => {
     });
 
     const authRes = await app.request(
-      '/user_management/authorize?redirect_uri=http://localhost:3000/callback&response_type=code&login_hint=impersonated-refresh@test.com&client_id=test_client',
+      '/user_management/authorize?redirect_uri=http://localhost:3000/callback&response_type=code&login_hint=impersonated-refresh@test.com&client_id=client_test',
     );
     const code = new URL(authRes.headers.get('location')!).searchParams.get('code')!;
     const tokenRes = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code, client_id: 'test_client' }),
+      body: JSON.stringify({
+        grant_type: 'authorization_code',
+        code,
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+      }),
     });
     expect(tokenRes.status).toBe(200);
     const tokenBody = await json(tokenRes);
@@ -2257,7 +2707,7 @@ describe('Auth routes', () => {
       body: JSON.stringify({
         grant_type: 'refresh_token',
         refresh_token: tokenBody.refresh_token,
-        client_id: 'test_client',
+        client_id: 'client_test',
       }),
     });
     expect(refreshRes.status).toBe(200);
@@ -2270,13 +2720,18 @@ describe('Auth routes', () => {
     const org = joinOrg(user.id, 'Entitled Corp', { entitlements: ['audit-logs', 'sso'] });
 
     const authRes = await app.request(
-      '/user_management/authorize?redirect_uri=http://localhost:3000/callback&response_type=code&login_hint=entitled@test.com&client_id=test_client',
+      '/user_management/authorize?redirect_uri=http://localhost:3000/callback&response_type=code&login_hint=entitled@test.com&client_id=client_test',
     );
     const code = new URL(authRes.headers.get('location')!).searchParams.get('code')!;
     const tokenRes = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code, client_id: 'test_client' }),
+      body: JSON.stringify({
+        grant_type: 'authorization_code',
+        code,
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+      }),
     });
     expect(tokenRes.status).toBe(200);
     const tokenBody = await json(tokenRes);
@@ -2290,7 +2745,7 @@ describe('Auth routes', () => {
       body: JSON.stringify({
         grant_type: 'refresh_token',
         refresh_token: tokenBody.refresh_token,
-        client_id: 'test_client',
+        client_id: 'client_test',
       }),
     });
     expect(refreshRes.status).toBe(200);
@@ -2307,13 +2762,18 @@ describe('Auth routes', () => {
     createFlag('untargeted', { default_value: false });
 
     const authRes = await app.request(
-      '/user_management/authorize?redirect_uri=http://localhost:3000/callback&response_type=code&login_hint=flags@test.com&client_id=test_client',
+      '/user_management/authorize?redirect_uri=http://localhost:3000/callback&response_type=code&login_hint=flags@test.com&client_id=client_test',
     );
     const code = new URL(authRes.headers.get('location')!).searchParams.get('code')!;
     const tokenRes = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code, client_id: 'test_client' }),
+      body: JSON.stringify({
+        grant_type: 'authorization_code',
+        code,
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+      }),
     });
     expect(tokenRes.status).toBe(200);
     const body = await json(tokenRes);
@@ -2332,13 +2792,18 @@ describe('Auth routes', () => {
     targetFlag('other-org-flag', 'org_elsewhere', 'organization');
 
     const authRes = await app.request(
-      '/user_management/authorize?redirect_uri=http://localhost:3000/callback&response_type=code&login_hint=org-flags@test.com&client_id=test_client',
+      '/user_management/authorize?redirect_uri=http://localhost:3000/callback&response_type=code&login_hint=org-flags@test.com&client_id=client_test',
     );
     const code = new URL(authRes.headers.get('location')!).searchParams.get('code')!;
     const tokenRes = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code, client_id: 'test_client' }),
+      body: JSON.stringify({
+        grant_type: 'authorization_code',
+        code,
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+      }),
     });
     expect(tokenRes.status).toBe(200);
     const body = await json(tokenRes);
@@ -2352,13 +2817,18 @@ describe('Auth routes', () => {
     const flag = createFlag('beta');
 
     const authRes = await app.request(
-      '/user_management/authorize?redirect_uri=http://localhost:3000/callback&response_type=code&login_hint=flag-toggle@test.com&client_id=test_client',
+      '/user_management/authorize?redirect_uri=http://localhost:3000/callback&response_type=code&login_hint=flag-toggle@test.com&client_id=client_test',
     );
     const code = new URL(authRes.headers.get('location')!).searchParams.get('code')!;
     const tokenRes = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code, client_id: 'test_client' }),
+      body: JSON.stringify({
+        grant_type: 'authorization_code',
+        code,
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+      }),
     });
     expect(tokenRes.status).toBe(200);
     const tokenBody = await json(tokenRes);
@@ -2372,7 +2842,7 @@ describe('Auth routes', () => {
       body: JSON.stringify({
         grant_type: 'refresh_token',
         refresh_token: tokenBody.refresh_token,
-        client_id: 'test_client',
+        client_id: 'client_test',
       }),
     });
     expect(refreshRes.status).toBe(200);
@@ -2403,7 +2873,12 @@ describe('Auth routes', () => {
     const tokenRes = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'authorization_code',
+        code,
+      }),
     });
     expect(tokenRes.status).toBe(200);
     const body = await json(tokenRes);
@@ -2423,6 +2898,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'password',
         email: 'multi-grant@test.com',
         password: 'correct-horse-battery',
@@ -2450,6 +2927,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:email-verification:code',
         code: verification.code,
         pending_authentication_token: 'pending_multi_grant',
@@ -2459,13 +2938,15 @@ describe('Auth routes', () => {
 
     const deviceRes = await req('/user_management/authorize/device', {
       method: 'POST',
-      body: JSON.stringify({ client_id: 'test_client' }),
+      body: JSON.stringify({ client_id: 'client_test' }),
     });
     const device = await json(deviceRes);
     const deviceTokenRes = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
         device_code: device.device_code,
       }),
@@ -2485,7 +2966,13 @@ describe('Auth routes', () => {
     const res = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'password', email: 'multi-org@test.com', password: 'correct-horse-battery' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'password',
+        email: 'multi-org@test.com',
+        password: 'correct-horse-battery',
+      }),
     });
     expect(res.status).toBe(403);
     const body = await json(res);
@@ -2507,6 +2994,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:organization-selection',
         pending_authentication_token: body.pending_authentication_token,
         organization_id: second.id,
@@ -2547,6 +3036,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'password',
         email: 'mfa-multi-org@test.com',
         password: 'correct-horse-battery',
@@ -2564,6 +3055,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:mfa-totp',
         code: challengeCode,
         pending_authentication_token: challengeBody.pending_authentication_token,
@@ -2579,6 +3072,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:organization-selection',
         pending_authentication_token: selectionBody.pending_authentication_token,
         organization_id: chosen.id,
@@ -2616,7 +3111,12 @@ describe('Auth routes', () => {
     const refreshed = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'refresh_token', refresh_token }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'refresh_token',
+        refresh_token,
+      }),
     });
     expect(refreshed.status).toBe(200);
     const refreshedBody = await json(refreshed);
@@ -2626,6 +3126,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'refresh_token',
         refresh_token: refreshedBody.refresh_token,
         organization_id: org.id,
@@ -2703,6 +3205,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:magic-auth:code',
         code,
         email: 'invited@test.com',
@@ -2785,6 +3289,8 @@ describe('Auth routes', () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          client_id: 'client_test',
+          client_secret: 'sk_test_auth',
           grant_type: 'urn:workos:oauth:grant-type:magic-auth:code',
           code,
           email: 'revoked@test.com',
@@ -2818,7 +3324,13 @@ describe('Auth routes', () => {
     const refreshed = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'refresh_token', refresh_token, invitation_token: invitation.token }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'refresh_token',
+        refresh_token,
+        invitation_token: invitation.token,
+      }),
     });
     expect(refreshed.status).toBe(200);
     expect((await json(refreshed)).organization_id).toBeNull();
@@ -2848,6 +3360,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'password',
         email: 'mfa-invite@test.com',
         password: 'correct-horse-battery',
@@ -2864,6 +3378,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:mfa-totp',
         code: ws.authChallenges.get(challengeBody.authentication_challenge.id)!.code,
         pending_authentication_token: challengeBody.pending_authentication_token,
@@ -2897,6 +3413,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'password',
         email: 'mfa-revoked@test.com',
         password: 'correct-horse-battery',
@@ -2914,6 +3432,8 @@ describe('Auth routes', () => {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          client_id: 'client_test',
+          client_secret: 'sk_test_auth',
           grant_type: 'urn:workos:oauth:grant-type:mfa-totp',
           code: challengeCode,
           pending_authentication_token: challengeBody.pending_authentication_token,
@@ -2953,6 +3473,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:organization-selection',
         pending_authentication_token: body.pending_authentication_token,
         organization_id: beta.id,
@@ -3003,6 +3525,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:mfa-totp',
         code: '123456',
         pending_authentication_token: pendingToken,
@@ -3050,6 +3574,8 @@ describe('Auth routes', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:mfa-totp',
         code: '000000',
         pending_authentication_token: pendingToken,
@@ -3097,6 +3623,8 @@ describe('Auth routes', () => {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            client_id: 'client_test',
+            client_secret: 'sk_test_auth',
             grant_type: 'urn:workos:oauth:grant-type:mfa-totp',
             code,
             pending_authentication_token: pendingToken,
@@ -3161,7 +3689,13 @@ describe('Auth routes', () => {
     const res = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'password', email: 'unverified-factor@test.com', password: 'pw' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'password',
+        email: 'unverified-factor@test.com',
+        password: 'pw',
+      }),
     });
     expect(res.status).toBe(200);
     expect((await json(res)).access_token).toBeDefined();
@@ -3213,7 +3747,13 @@ describe('Auth routes', () => {
       app.request('/user_management/authenticate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ grant_type: 'authorization_code', code, client_id: 'client_x', ...extra }),
+        body: JSON.stringify({
+          grant_type: 'authorization_code',
+          code,
+          client_id: 'client_x',
+          client_secret: 'sk_test_auth',
+          ...extra,
+        }),
       });
 
     it('connection_id sends the request to that connection, and the exchange is an SSO login', async () => {
@@ -3244,11 +3784,11 @@ describe('Auth routes', () => {
 
     it('binds the token to the client that started the authorization, not the one redeeming it', async () => {
       const { conn } = seedSsoOrg('Acme', 'acme.example.com');
-      const { landed } = await follow(`client_id=original_client&redirect_uri=${callback}&connection_id=${conn.id}`);
+      const { landed } = await follow(`client_id=client_original&redirect_uri=${callback}&connection_id=${conn.id}`);
 
-      const body = await json(await exchange(landed.searchParams.get('code')!, { client_id: 'other_client' }));
-      expect(decodeJwt(body.access_token).client_id).toBe('original_client');
-      expect(decodeJwt(body.access_token).aud).toBe('original_client');
+      const body = await json(await exchange(landed.searchParams.get('code')!, { client_id: 'client_other' }));
+      expect(decodeJwt(body.access_token).client_id).toBe('client_original');
+      expect(decodeJwt(body.access_token).aud).toBe('client_original');
     });
 
     it('organization_id alone initiates SSO when the organization holds a connection', async () => {
@@ -3302,7 +3842,7 @@ describe('Auth routes', () => {
 
       const missing = await exchange(code);
       expect(missing.status).toBe(400);
-      expect((await json(missing)).error).toBe('invalid_request');
+      expect((await json(missing)).error).toBe('invalid_grant');
 
       const wrong = await exchange(code, { code_verifier: 'not-the-verifier' });
       expect(wrong.status).toBe(400);
@@ -3563,7 +4103,12 @@ describe('AuthKit interactive auth', () => {
     app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'authorization_code',
+        code,
+      }),
     });
 
   it('refuses a code whose organization membership was revoked before redemption', async () => {
@@ -3759,7 +4304,12 @@ describe('AuthKit interactive auth', () => {
     const tokenRes = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'authorization_code',
+        code,
+      }),
     });
     expect(tokenRes.status).toBe(200);
     const body = await json(tokenRes);
@@ -3800,7 +4350,13 @@ describe('authentication events (spec-named, spec-shaped)', () => {
     await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'User-Agent': 'spec-agent' },
-      body: JSON.stringify({ grant_type: 'password', email: 'evt-pass@test.com', password: 'correct-horse-battery' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'password',
+        email: 'evt-pass@test.com',
+        password: 'correct-horse-battery',
+      }),
     });
 
     const [event] = eventsNamed('authentication.password_succeeded');
@@ -3821,7 +4377,13 @@ describe('authentication events (spec-named, spec-shaped)', () => {
     const res = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'password', email: 'evt-fail@test.com', password: 'wrong' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'password',
+        email: 'evt-fail@test.com',
+        password: 'wrong',
+      }),
     });
     expect(res.status).toBe(400);
 
@@ -3846,7 +4408,12 @@ describe('authentication events (spec-named, spec-shaped)', () => {
     await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'authorization_code',
+        code,
+      }),
     });
 
     const [event] = eventsNamed('authentication.oauth_succeeded');
@@ -3858,7 +4425,12 @@ describe('authentication events (spec-named, spec-shaped)', () => {
     const res = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code: 'bogus' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'authorization_code',
+        code: 'bogus',
+      }),
     });
     expect(res.status).toBe(400);
 
@@ -3888,6 +4460,8 @@ describe('authentication events (spec-named, spec-shaped)', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:magic-auth:code',
         code,
         email: 'evt-magic@test.com',
@@ -3919,6 +4493,8 @@ describe('authentication events (spec-named, spec-shaped)', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:email-verification:code',
         code: verification.code,
         pending_authentication_token: 'pending_evt_verify',
@@ -3937,6 +4513,8 @@ describe('authentication events (spec-named, spec-shaped)', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'password',
         email: 'evt-session@test.com',
         password: 'correct-horse-battery',
@@ -3959,6 +4537,8 @@ describe('authentication events (spec-named, spec-shaped)', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'password',
         email: 'evt-no-user-updated@test.com',
         password: 'correct-horse-battery',
@@ -4001,6 +4581,8 @@ describe('authentication events (spec-named, spec-shaped)', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:mfa-totp',
         code: '123456',
         pending_authentication_token: pendingToken,
@@ -4033,6 +4615,8 @@ describe('authentication events (spec-named, spec-shaped)', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:email-verification:code',
         code: verification.code,
         pending_authentication_token: 'pending_evt_verify_session',
@@ -4051,6 +4635,8 @@ describe('authentication events (spec-named, spec-shaped)', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'password',
         email: 'evt-refresh@test.com',
         password: 'correct-horse-battery',
@@ -4065,7 +4651,12 @@ describe('authentication events (spec-named, spec-shaped)', () => {
     const refreshRes = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'refresh_token', refresh_token }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'refresh_token',
+        refresh_token,
+      }),
     });
     expect(refreshRes.status).toBe(200);
     // Rotation still hands back fresh tokens.
@@ -4100,6 +4691,8 @@ describe('authentication events (spec-named, spec-shaped)', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'password',
         email: 'evt-mfa-flow@test.com',
         password: 'correct-horse-battery',
@@ -4121,6 +4714,8 @@ describe('authentication events (spec-named, spec-shaped)', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
         grant_type: 'urn:workos:oauth:grant-type:mfa-totp',
         code,
         pending_authentication_token: challengeBody.pending_authentication_token,

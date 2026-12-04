@@ -48,7 +48,13 @@ describe('Seeding feature flags', () => {
     const res = await fetch(`${emulator!.url}/user_management/authenticate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'password', email, password: 'test123', client_id: 'client_test' }),
+      body: JSON.stringify({
+        grant_type: 'password',
+        email,
+        password: 'test123',
+        client_id: 'client_test',
+        client_secret: emulator!.apiKey,
+      }),
     });
     expect(res.status).toBe(200);
     return (await res.json()) as { access_token: string; organization_id?: string; user: { id: string } };
@@ -172,6 +178,7 @@ describe('Seeding feature flags', () => {
           email: 'multi@acme.com',
           password: 'test123',
           client_id: 'client_test',
+          client_secret: emulator!.apiKey,
         }),
       });
       expect(res.status).toBe(403);
@@ -193,6 +200,7 @@ describe('Seeding feature flags', () => {
           pending_authentication_token: pending.pending_authentication_token,
           organization_id: org.id,
           client_id: 'client_test',
+          client_secret: emulator!.apiKey,
         }),
       });
       expect(res.status).toBe(200);

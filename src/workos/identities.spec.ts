@@ -160,7 +160,13 @@ describe('User identities', () => {
     const res = await fetch(`${emulator.url}/user_management/authenticate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'password', email: 'claims@acme.test', password: 'test123' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: emulator!.apiKey,
+        grant_type: 'password',
+        email: 'claims@acme.test',
+        password: 'test123',
+      }),
     });
     const { access_token } = (await res.json()) as any;
     const claims = JSON.parse(Buffer.from(access_token.split('.')[1], 'base64url').toString('utf-8'));

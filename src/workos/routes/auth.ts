@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import {
   type RouteContext,
+  type ApiKeyMap,
+  isApiKeyEntryExpired,
   notFound,
   parseOAuthBody,
   WorkOSApiError,
@@ -75,6 +77,15 @@ function codeVerifierMatches(challenge: string, method: string | null, codeVerif
     (method ?? 'S256') === 'S256' ? createHash('sha256').update(codeVerifier).digest('base64url') : codeVerifier;
   return derived === challenge;
 }
+
+/**
+ * The grants production's `UserlandAuthenticateGuard` lets through without a `client_secret` or
+ * a verified PKCE verifier: a refresh token and a device code are credentials of their own.
+ */
+const INHERENTLY_CREDENTIALED_GRANT_TYPES: ReadonlySet<unknown> = new Set([
+  'refresh_token',
+  'urn:ietf:params:oauth:grant-type:device_code',
+]);
 
 /**
  * The step that issued a pending_authentication_token, named as production names it. A token
@@ -834,6 +845,66 @@ export function authRoutes(ctx: RouteContext): void {
     const grantType = body.grant_type as string | undefined;
     const clientId = body.client_id as string | undefined;
 
+    // Production runs its guards before the body is validated or any grant reads it, in this
+    // order (USERLAND_AUTHENTICATE_GUARDS): the client id, PKCE, the client secret, and then the
+    // verdict on whether the request carried a credential at all. Hosted AuthKit's own
+    // `/x/authkit/users/authenticate` is guarded by its session bearer instead, which the emulator
+    // does not model, so the alias keeps answering without client credentials.
+    if (!c.req.path.startsWith('/x/authkit/')) {
+      // UserlandClientIdGuard. The emulator has one environment, so any id in the `client_`
+      // form names it; production resolves the id to an application and fails one it cannot.
+      if (!clientId) {
+        throw new OauthApiError(400, 'invalid_request', 'Missing required parameter: client_id.');
+      }
+      if (typeof clientId !== 'string' || !clientId.startsWith('client_')) {
+        throw new OauthApiError(400, 'invalid_client', 'Invalid client id.');
+      }
+
+      // UserlandPkceGuard: a code minted against a challenge is redeemable only with the
+      // verifier that reproduces it, and a verifier offered for a code without a challenge —
+      // an unknown code included — is refused the same way. Either failure is the guard's, so
+      // it consumes nothing and records no authentication event.
+      let isPkceVerified = false;
+      if (grantType === 'authorization_code' && typeof body.code === 'string' && body.code) {
+        const codeVerifier = body.code_verifier;
+        const bound = ws.authCodes.findOneBy('code', body.code) ?? ws.ssoAuthorizations.findOneBy('code', body.code);
+        if (bound?.code_challenge) {
+          if (
+            typeof codeVerifier !== 'string' ||
+            !codeVerifier ||
+            !codeVerifierMatches(bound.code_challenge, bound.code_challenge_method, codeVerifier)
+          ) {
+            throw new OauthApiError(400, 'invalid_grant', 'Invalid code verifier.');
+          }
+          isPkceVerified = true;
+        } else if (codeVerifier) {
+          throw new OauthApiError(400, 'invalid_grant', 'Invalid code verifier.');
+        }
+      }
+
+      // UserlandClientSecretGuard: a secret, when sent, is an API key of the environment —
+      // `keysService.findActiveByToken` there, the bearer allow-list here, expiry included. An
+      // own-property lookup, because the map is a plain object: `"constructor"` would otherwise
+      // find Object.prototype's and pass as a live key.
+      const clientSecret = body.client_secret;
+      let usedClientSecret = false;
+      if (clientSecret) {
+        const apiKeys = store.getData<ApiKeyMap>(STORE_KEYS.apiKeyMap) ?? {};
+        const apiKey =
+          typeof clientSecret === 'string' && Object.hasOwn(apiKeys, clientSecret) ? apiKeys[clientSecret] : undefined;
+        if (!apiKey || isApiKeyEntryExpired(apiKey)) {
+          throw new OauthApiError(400, 'invalid_client', 'Invalid client secret.');
+        }
+        usedClientSecret = true;
+      }
+
+      // UserlandAuthenticateGuard: something has to have credentialed the request. A missing
+      // secret reports as an invalid one, as production words it.
+      if (!usedClientSecret && !isPkceVerified && !INHERENTLY_CREDENTIALED_GRANT_TYPES.has(grantType)) {
+        throw new OauthApiError(400, 'invalid_client', 'Invalid client secret.');
+      }
+    }
+
     // Every malformed-request failure on this endpoint is OAuth-shaped, and not by inference:
     // the spec's authenticate 400 lists `invalid_request` among its {error, error_description}
     // variants and nowhere among its {code, message} ones. So the shape here is decided by the
@@ -937,31 +1008,8 @@ export function authRoutes(ctx: RouteContext): void {
         );
       }
 
-      // A challenge bound this code when /user_management/authorize handed the request to
-      // /sso/authorize, and the exchange holds it to the verifier exactly as it holds a hosted
-      // code (RFC 7636 §4.6): a missing verifier is a malformed request, a wrong one fails the
-      // grant the way an unknown code does, and either leaves the code unspent.
-      if (ssoAuth.code_challenge) {
-        const codeVerifier = body.code_verifier as string | undefined;
-        if (!codeVerifier) {
-          throw new OauthApiError(400, 'invalid_request', 'code_verifier is required.');
-        }
-        if (!codeVerifierMatches(ssoAuth.code_challenge, ssoAuth.code_challenge_method, codeVerifier)) {
-          failAuth(
-            'SSO',
-            {
-              email: profile?.email,
-              userId: findUserByEmail(ws, profile?.email ?? '')?.id ?? null,
-              sso: {
-                organization_id: ssoAuth.organization_id,
-                connection_id: ssoAuth.connection_id,
-                session_id: null,
-              },
-            },
-            new OauthApiError(400, 'invalid_grant', `The code '${code}' has expired or is invalid.`),
-          );
-        }
-      }
+      // A challenge bound to this code was held to its verifier by the PKCE guard above, before
+      // the grant ran, as production's guard does.
 
       // The same emulator-state failure /sso/token names, for the same reason: an authorization
       // pointing at a profile that no longer exists is not a request anyone can fix by sending
@@ -1184,24 +1232,7 @@ export function authRoutes(ctx: RouteContext): void {
           );
         }
 
-        if (authCode.code_challenge) {
-          const codeVerifier = body.code_verifier as string;
-          if (!codeVerifier) {
-            throw new OauthApiError(400, 'invalid_request', 'code_verifier is required.');
-          }
-          if (!codeVerifierMatches(authCode.code_challenge, authCode.code_challenge_method, codeVerifier)) {
-            // A failed verifier is a failure of the authorization_code grant, so it fails the
-            // same OAuth-style way an unknown code does (RFC 7636 §4.6). Leaving it plain put
-            // the shape of a failure at odds with the reason for it, on the one path every
-            // PKCE client takes. The spec does enumerate `invalid_grant` for authenticate, as
-            // an {error, error_description} variant, so this is not inference from RFC alone.
-            failAuth(
-              'OAuth',
-              { userId: authCode.user_id, email: ws.users.get(authCode.user_id)?.email },
-              new OauthApiError(400, 'invalid_grant', `The code '${code}' has expired or is invalid.`),
-            );
-          }
-        }
+        // A code_challenge on this code was already held to its verifier by the PKCE guard.
 
         user = ws.users.get(authCode.user_id);
         // The third grant to need this guard, and the one an AuthKit callback actually takes:

@@ -31,6 +31,7 @@ async function authenticate(emulator: Emulator, refreshToken?: string) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       client_id: CLIENT_ID,
+      client_secret: emulator.apiKey,
       ...(refreshToken
         ? { grant_type: 'refresh_token', refresh_token: refreshToken }
         : {

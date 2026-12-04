@@ -349,7 +349,13 @@ describe('SSO routes', () => {
       app.request('/user_management/authenticate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ grant_type: 'authorization_code', code, client_id: 'client_x', ...extra }),
+        body: JSON.stringify({
+          grant_type: 'authorization_code',
+          code,
+          client_id: 'client_x',
+          client_secret: 'sk_test_sso',
+          ...extra,
+        }),
       });
 
     it('signs the profile in, keying the session to sso', async () => {
@@ -1254,7 +1260,12 @@ describe('OIDC discovery', () => {
       await app.request(`${origin}/user_management/authenticate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ grant_type: 'authorization_code', code, client_id: clientId }),
+        body: JSON.stringify({
+          grant_type: 'authorization_code',
+          code,
+          client_id: clientId,
+          client_secret: 'sk_test_sso',
+        }),
       })
     ).json()) as { access_token: string };
 
