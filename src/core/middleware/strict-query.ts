@@ -65,35 +65,49 @@ export interface ListParameterViolation {
 const PAGINATION_ORDERS = ['normal', 'desc', 'asc'];
 
 /**
+ * The value production's parser gives a query property, or `undefined` when the query has no key
+ * naming it. A single plain key is a string; a repeated key or any bracketed key (`name[]=`,
+ * `name[0]=`, `name[key]=`) is an array or object under `qs`, which no scalar constraint accepts,
+ * so it comes back as `null`.
+ */
+function queryPropertyValue(params: URLSearchParams, name: string): string | null | undefined {
+  let value: string | null | undefined;
+  for (const [key, raw] of params) {
+    if (queryPropertyName(key) !== name) continue;
+    if (key !== name || value !== undefined) return null;
+    value = raw;
+  }
+  return value;
+}
+
+/**
  * What production's `PaginationOptionsDto` refuses in `limit` and `order`, for the operations that
  * declare them: `limit` is `@IsInt() @MaxPaginationLimit(100) @Min(1)` after `Type(() => Number)`,
  * and `order` is `@IsEnum(PaginationOrder)`. The value is coerced the way class-transformer does
- * (`Number(value)`), so an empty or non-numeric `limit` fails every constraint, as a repeated
- * `limit` key does (`qs` makes it an array). Constraint messages come in the order production
- * emits them: minimum, maximum, integer.
+ * (`Number(value)`), so an empty or non-numeric `limit` fails every constraint, as a repeated or
+ * bracketed `limit` key does (`qs` makes those an array or an object). Constraint messages come
+ * in the order production emits them: minimum, maximum, integer.
  */
 export function listParameterViolations(
   params: URLSearchParams,
   allowed: ReadonlySet<string>,
 ): ListParameterViolation[] {
   const violations: ListParameterViolation[] = [];
-  if (allowed.has('limit') && params.has('limit')) {
-    const values = params.getAll('limit');
-    const limit = values.length === 1 ? Number(values[0]) : Number.NaN;
+  const limitValue = allowed.has('limit') ? queryPropertyValue(params, 'limit') : undefined;
+  if (limitValue !== undefined) {
+    const limit = limitValue === null ? Number.NaN : Number(limitValue);
     const messages: string[] = [];
     if (!(limit >= 1)) messages.push('limit must not be less than 1');
     if (!(limit <= 100)) messages.push('limit must not be greater than 100');
     if (!Number.isInteger(limit)) messages.push('limit must be an integer number');
     if (messages.length > 0) violations.push({ field: 'limit', messages });
   }
-  if (allowed.has('order') && params.has('order')) {
-    const values = params.getAll('order');
-    if (values.length !== 1 || !PAGINATION_ORDERS.includes(values[0])) {
-      violations.push({
-        field: 'order',
-        messages: [`order must be one of the following values: ${PAGINATION_ORDERS.join(', ')}`],
-      });
-    }
+  const orderValue = allowed.has('order') ? queryPropertyValue(params, 'order') : undefined;
+  if (orderValue !== undefined && (orderValue === null || !PAGINATION_ORDERS.includes(orderValue))) {
+    violations.push({
+      field: 'order',
+      messages: [`order must be one of the following values: ${PAGINATION_ORDERS.join(', ')}`],
+    });
   }
   return violations;
 }

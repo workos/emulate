@@ -59,6 +59,11 @@ describe('listParameterViolations', () => {
     ['limit=abc', [LESS, GREATER, INTEGER]],
     ['limit=', [LESS]],
     ['limit=5&limit=0', [LESS, GREATER, INTEGER]],
+    // Bracketed keys are an array or an object once `qs` has parsed them; no scalar passes.
+    ['limit[]=5', [LESS, GREATER, INTEGER]],
+    ['limit[0]=5', [LESS, GREATER, INTEGER]],
+    ['limit[a]=5', [LESS, GREATER, INTEGER]],
+    ['limit=5&limit[]=5', [LESS, GREATER, INTEGER]],
   ])('reports %p as %p', (query, messages) => {
     expect(violations(query)).toEqual([{ field: 'limit', messages }]);
   });
@@ -70,7 +75,15 @@ describe('listParameterViolations', () => {
     },
   );
 
-  it.each(['order=sideways', 'order=', 'order=DESC', 'order=desc&order=asc'])('refuses %p', (query) => {
+  it.each([
+    'order=sideways',
+    'order=',
+    'order=DESC',
+    'order=desc&order=asc',
+    'order[]=desc',
+    'order[0]=desc',
+    'order[a]=desc',
+  ])('refuses %p', (query) => {
     expect(violations(query)).toEqual([{ field: 'order', messages: [ORDER] }]);
   });
 
@@ -145,6 +158,22 @@ describe('strictQueryMiddleware', () => {
     const app = createApp();
     expect((await app.request('/things/t_1/parts')).status).toBe(200);
     expect((await app.request('/things/t_1/parts?limit=5')).status).toBe(200);
+  });
+
+  it('holds a bracketed limit or order to the same constraints as a plain one', async () => {
+    const app = createApp();
+    const res = await app.request('/stock?limit[]=0&order[]=sideways');
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      message: [
+        'limit must not be less than 1',
+        'limit must not be greater than 100',
+        'limit must be an integer number',
+        'order must be one of the following values: normal, desc, asc',
+      ],
+      error: 'Bad Request',
+    });
+    expect((await app.request('/things/t_1/parts?limit[]=5')).status).toBe(422);
   });
 
   it('leaves other methods and other paths alone', async () => {
