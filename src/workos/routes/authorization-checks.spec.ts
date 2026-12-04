@@ -149,11 +149,14 @@ describe('Authorization check + role assignment routes', () => {
     expect(res.status).toBe(200);
     const body = await json(res);
     // The membership's own role is an assignment on the organization root, as production lists it.
-    expect(body.data.map((a: any) => [a.role.slug, a.resource.resource_type_slug])).toEqual([
-      ['editor', 'organization'],
-      ['admin-role', null],
-    ]);
-    expect(body.data[1].role_id).toBe(adminRole.id);
+    // The list is newest first, and the two writes can share a millisecond, so compare without order.
+    expect(body.data.map((a: any) => [a.role.slug, a.resource.resource_type_slug]).sort()).toEqual(
+      [
+        ['editor', 'organization'],
+        ['admin-role', null],
+      ].sort(),
+    );
+    expect(body.data.find((a: any) => a.role.slug === 'admin-role').role_id).toBe(adminRole.id);
     expect(body.data.every((a: any) => a.organization_membership_id === membership.id)).toBe(true);
   });
 
