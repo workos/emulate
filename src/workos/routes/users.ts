@@ -19,6 +19,7 @@ import {
   revokeApiKeysForOwner,
 } from '../helpers.js';
 import { deleteAgentInstancesForMembership } from '../agent-sessions.js';
+import { mergeMetadata } from '../metadata.js';
 import { passwordStrengthError } from '../password-policy.js';
 
 export function userRoutes(ctx: RouteContext): void {
@@ -191,7 +192,10 @@ export function userRoutes(ctx: RouteContext): void {
       }
       updates.external_id = externalId;
     }
-    if ('metadata' in body) updates.metadata = body.metadata ?? {};
+    if ('metadata' in body) {
+      const metadata = mergeMetadata(user.metadata, body.metadata);
+      if (metadata !== undefined) updates.metadata = metadata;
+    }
 
     const updated = ws.users.update(user.id, updates);
     return c.json(formatUser(updated!));

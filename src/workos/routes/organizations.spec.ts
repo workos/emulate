@@ -502,4 +502,48 @@ describe('Organization routes', () => {
       expect(res.status).toBe(404);
     });
   });
+
+  // Production's CustomMetadataService.update: a PUT merges `metadata`, never replaces it.
+  describe('metadata on PUT', () => {
+    const create = async () => {
+      const res = await req('/organizations', {
+        method: 'POST',
+        body: JSON.stringify({ name: 'Meta Corp', metadata: { tier: 'gold', region: 'eu' } }),
+      });
+      expect(res.status).toBe(201);
+      return (await json(res)).id as string;
+    };
+    const put = (id: string, body: unknown) =>
+      req(`/organizations/${id}`, { method: 'PUT', body: JSON.stringify(body) });
+
+    it('merges the given keys into the stored metadata', async () => {
+      const id = await create();
+      const res = await put(id, { metadata: { plan: 'pro', region: 'us' } });
+      expect(res.status).toBe(200);
+      expect((await json(res)).metadata).toEqual({ tier: 'gold', region: 'us', plan: 'pro' });
+      expect((await json(await req(`/organizations/${id}`))).metadata).toEqual({
+        tier: 'gold',
+        region: 'us',
+        plan: 'pro',
+      });
+    });
+
+    it('removes a key set to null and keeps the others', async () => {
+      const id = await create();
+      const res = await put(id, { metadata: { tier: null } });
+      expect(res.status).toBe(200);
+      expect((await json(res)).metadata).toEqual({ region: 'eu' });
+    });
+
+    it('leaves the metadata unchanged when the field is absent or null', async () => {
+      const id = await create();
+      expect((await json(await put(id, { name: 'Meta Corp 2' }))).metadata).toEqual({ tier: 'gold', region: 'eu' });
+      expect((await json(await put(id, { metadata: null }))).metadata).toEqual({ tier: 'gold', region: 'eu' });
+    });
+
+    it('clears the metadata with an empty object', async () => {
+      const id = await create();
+      expect((await json(await put(id, { metadata: {} }))).metadata).toEqual({});
+    });
+  });
 });

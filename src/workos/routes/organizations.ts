@@ -16,6 +16,7 @@ import {
 } from '../helpers.js';
 import type { WorkOSOrganization, WorkOSOrganizationDomain } from '../entities.js';
 import { deleteAgentInstancesForOrganization } from '../agent-sessions.js';
+import { mergeMetadata } from '../metadata.js';
 import {
   type DomainDataEntry,
   insertOrganizationDomain,
@@ -163,7 +164,10 @@ export function organizationRoutes(ctx: RouteContext): void {
       }
       updates.external_id = externalId;
     }
-    if ('metadata' in body) updates.metadata = body.metadata ?? {};
+    if ('metadata' in body) {
+      const metadata = mergeMetadata(org.metadata, body.metadata);
+      if (metadata !== undefined) updates.metadata = metadata;
+    }
     if ('allow_profiles_outside_organization' in body) {
       updates.allow_profiles_outside_organization = Boolean(body.allow_profiles_outside_organization);
     }
