@@ -1201,6 +1201,7 @@ describe('Auth routes', () => {
         'alice@-bad.org',
         'alice@exa_mple.org',
         '.alice@example.org',
+        'john"doe@example.org',
       ]) {
         const malformed = await post({ grant_type: 'password', email, password: 'x' });
         expect(malformed.status, email).toBe(422);
@@ -1208,8 +1209,9 @@ describe('Auth routes', () => {
           failed([{ code: 'email_required', message: 'Email must be a valid email address.' }]),
         );
       }
-      // Case and a subdomain pass validation and reach the credential check, as live.
-      for (const email of ['Alice@Example.ORG', 'alice@sub.example.org']) {
+      // Case, a subdomain and a quoted local part pass validation and reach the credential check,
+      // as live.
+      for (const email of ['Alice@Example.ORG', 'alice@sub.example.org', '"john doe"@example.org', '""@example.org']) {
         const shaped = await post({ grant_type: 'password', email, password: 'x' });
         expect(shaped.status, email).toBe(400);
         expect((await json(shaped)).code, email).toBe('invalid_credentials');

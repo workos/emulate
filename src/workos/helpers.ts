@@ -587,7 +587,7 @@ export function isEmailShaped(value: string): boolean {
 /**
  * Whether a string is an email address by production's rule — validator.js `isEmail` with its
  * defaults, which the authenticate DTOs apply through `IsEmail` (`is-email.validator.ts`): a
- * dot-atom local part of at most 64 characters, then a fully qualified domain whose labels carry
+ * dot-atom or quoted local part of at most 64 characters, then a fully qualified domain whose labels carry
  * letters, digits and inner hyphens only (no underscore, no empty label, no trailing dot) and
  * whose last label is an alphabetic TLD of two or more characters. Stricter than `isEmailShaped`,
  * which is the bar for storing an address; this one is the bar for a 422 on the wire.
@@ -599,8 +599,14 @@ export function isValidEmail(value: string): boolean {
   const local = value.slice(0, at);
   const domain = value.slice(at + 1);
   if (local.length > 64) return false;
-  const localPart = /^[a-z\d!#$%&'*+\-/=?^_`{|}~\u00A1-\uFFFF]+$/i;
-  if (!local.split('.').every((part) => localPart.test(part))) return false;
+  if (local.startsWith('"') && local.endsWith('"') && local.length >= 2) {
+    // A quoted local part: `"john doe"@example.org` is valid, with backslash escapes inside.
+    // Inside the quotes, anything but a bare quote or backslash, or a backslash escape.
+    if (!/^([^"\\]|\\.)*$/.test(local.slice(1, -1))) return false;
+  } else {
+    const localPart = /^[a-z\d!#$%&'*+\-/=?^_`{|}~\u00A1-\uFFFF]+$/i;
+    if (!local.split('.').every((part) => localPart.test(part))) return false;
+  }
   const labels = domain.split('.');
   if (labels.length < 2) return false;
   const tld = labels[labels.length - 1]!;
