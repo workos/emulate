@@ -11,10 +11,12 @@ export function mergeMetadata(existing: Record<string, string>, updated: unknown
   if (typeof updated !== 'object' || Array.isArray(updated)) return updated as Record<string, string>;
   const entries = Object.entries(updated as Record<string, unknown>);
   if (entries.length === 0) return {};
-  const merged: Record<string, unknown> = { ...existing };
+  // Built through a Map and `Object.fromEntries`, which define own properties: a plain
+  // `merged[key] = value` would hand a `__proto__` key to the inherited setter and drop it.
+  const merged = new Map<string, unknown>(Object.entries(existing));
   for (const [key, value] of entries) {
-    if (value === null) delete merged[key];
-    else merged[key] = value;
+    if (value === null) merged.delete(key);
+    else merged.set(key, value);
   }
-  return merged as Record<string, string>;
+  return Object.fromEntries(merged) as Record<string, string>;
 }

@@ -802,5 +802,30 @@ describe('Password Reset', () => {
       const id = await create();
       expect((await json(await put(id, { metadata: {} }))).metadata).toEqual({});
     });
+
+    it('stores a key named __proto__ as a key', async () => {
+      const id = await create();
+      const res = await put(id, { metadata: JSON.parse('{"__proto__": "saved"}') });
+      expect(res.status).toBe(200);
+      const metadata = (await json(res)).metadata as Record<string, string>;
+      expect(Object.hasOwn(metadata, '__proto__')).toBe(true);
+      expect(metadata['__proto__']).toBe('saved');
+      expect(metadata.tier).toBe('gold');
+    });
+
+    it('merges each of two overlapping updates against the current metadata', async () => {
+      const id = await create();
+      const [a, b] = await Promise.all([
+        put(id, { metadata: { plan: 'pro' } }),
+        put(id, { metadata: { team: 'core' } }),
+      ]);
+      expect([a.status, b.status]).toEqual([200, 200]);
+      expect((await json(await req(`/user_management/users/${id}`))).metadata).toEqual({
+        tier: 'gold',
+        region: 'eu',
+        plan: 'pro',
+        team: 'core',
+      });
+    });
   });
 });

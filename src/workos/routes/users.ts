@@ -127,10 +127,13 @@ export function userRoutes(ctx: RouteContext): void {
   });
 
   app.put('/user_management/users/:id', async (c) => {
+    const body = await parseJsonBody(c);
+    // Looked up after the body has been read, as the organization route does: the metadata merge
+    // below must start from the user as it stands now, not as it stood before the body arrived,
+    // or two overlapping updates would each drop the other's keys.
     const user = ws.users.get(c.req.param('id'));
     if (!user) throw notFound('User', c.req.param('id'));
 
-    const body = await parseJsonBody(c);
     const updates: Record<string, unknown> = {};
 
     if ('name' in body) {
