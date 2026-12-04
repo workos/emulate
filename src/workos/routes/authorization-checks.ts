@@ -684,11 +684,14 @@ export function authorizationCheckRoutes(ctx: RouteContext): void {
     const membership = ws.organizationMemberships.get(membershipId);
     if (!membership) throw notFound('UserOrganizationMembership', membershipId);
 
-    // An organization-level role is held on the membership, not stored as an assignment.
-    const organizationRole = organizationRoleAssignments(ws, membership).find((held) => held.id === assignmentId);
-    if (organizationRole) {
-      removeOrganizationRole(ws, membership, organizationRole.role_slug);
-      return c.body(null, 204);
+    // Production deletes only a sub-resource assignment by id. An organization-level role
+    // leaves through the removal by role_slug below.
+    if (organizationRoleAssignments(ws, membership).some((held) => held.id === assignmentId)) {
+      throw new WorkOSApiError(
+        400,
+        'Organization scoped roles are not supported',
+        'organization_scoped_role_not_supported',
+      );
     }
 
     const assignment = ws.roleAssignments.get(assignmentId);

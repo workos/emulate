@@ -177,22 +177,36 @@ describe('Authorization check + role assignment routes', () => {
     expect(again.data.map((a: any) => a.id)).toEqual(first.data.map((a: any) => a.id));
   });
 
-  it('takes an organization-level role from the membership when its assignment is deleted by id', async () => {
+  it('refuses to delete an organization-level role by the id of its assignment', async () => {
     const { membership } = await setup();
+    const path = `/authorization/organization_memberships/${membership.id}/role_assignments`;
+    const editor = (await json(await req(path))).data.find((a: any) => a.role.slug === 'editor');
+
+    const res = await req(`${path}/${editor.id}`, { method: 'DELETE' });
+
+    expect(res.status).toBe(400);
+    expect((await json(res)).code).toBe('organization_scoped_role_not_supported');
+    const unchanged = await json(await req(`/user_management/organization_memberships/${membership.id}`));
+    expect(unchanged.roles).toEqual([{ slug: 'editor' }]);
+  });
+
+  it('takes one organization-level role from the membership when it is removed by slug', async () => {
+    const { membership, org } = await setup();
     const path = `/authorization/organization_memberships/${membership.id}/role_assignments`;
     await req(`/user_management/organization_memberships/${membership.id}`, {
       method: 'PUT',
       body: JSON.stringify({ role_slugs: ['editor', 'admin-role'] }),
     });
-    const editor = (await json(await req(path))).data.find((a: any) => a.role.slug === 'editor');
 
-    const res = await req(`${path}/${editor.id}`, { method: 'DELETE' });
+    const res = await req(path, {
+      method: 'DELETE',
+      body: JSON.stringify({ role_slug: 'editor', resource_external_id: org.id, resource_type_slug: 'organization' }),
+    });
 
     expect(res.status).toBe(204);
     const updated = await json(await req(`/user_management/organization_memberships/${membership.id}`));
     expect(updated.roles).toEqual([{ slug: 'admin-role' }]);
     expect((await json(await req(path))).data.map((a: any) => a.role.slug)).toEqual(['admin-role']);
-    expect((await req(`${path}/${editor.id}`, { method: 'DELETE' })).status).toBe(404);
   });
 
   it('gives a membership the default role when its last organization-level role is removed by slug', async () => {
