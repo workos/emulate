@@ -74,6 +74,9 @@ A pinned id must be a non-empty string, and ids must be unique within `organizat
 the earlier record in the store). The pinned id is what the API, login tokens, and webhooks
 report for that resource.
 
+Directories, their groups and their users can pin ids too: see
+[Pinning directory ids](#pinning-directory-ids).
+
 For OAuth-based logins (`authorization_code`, `refresh_token`, `device_code`), the authenticate
 response omits `authentication_method` by default: the hosted authorize flow carries no provider
 information, and the spec's `authentication_method` enum has no generic `OAuth` value — only
@@ -795,6 +798,37 @@ for a `linked` directory, plus `dsync.group.created` and `dsync.user.created`, a
 `GET /events`. They are not delivered to a seeded webhook endpoint, which registers after them —
 as with every other seeded resource. `DELETE /directories/:id` emits `dsync.deleted`, which is
 delivered.
+
+### Pinning directory ids
+
+A directory, a directory user, and a group in its object form accept an optional `id`. Pin them
+to match what your real WorkOS environment emits, so a backend that stores directory-sync ids —
+from the API or from `dsync.*` webhooks — still resolves them after a restart, which otherwise
+mints fresh ids each time the seed re-runs. Omit an `id` and it is generated as before; a group
+declared as a bare string always gets a generated id.
+
+```yaml
+directories:
+  - id: directory_01ABC... # optional; generated if omitted
+    name: Acme Okta
+    organization: Acme Corp
+    groups:
+      - id: directory_group_01DEF... # optional; generated if omitted
+        name: Engineering
+        role: member
+      - Contractors # bare string: id generated
+    users:
+      - id: directory_user_01GHI... # optional; generated if omitted
+        email: dev@acme.com
+        groups:
+          - Engineering # still joined by name
+```
+
+The rules are those of the other pinned ids: an id must be a non-empty, URL-safe string
+(letters, digits, `_` or `-`). Directory ids must be unique across `directories`, and group and
+user ids across all directories, since each is stored in one collection shared by every
+directory. Users still join groups by name. The pinned ids are what the directory routes, the
+`dsync.*` events emitted at seed time, and later webhooks report.
 
 ## Feature Flags
 
