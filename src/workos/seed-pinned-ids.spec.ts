@@ -486,8 +486,21 @@ describe('Seeding pinned directory, directory group and directory user ids', () 
     });
     expect(res.status).toBe(202);
 
-    const expected = ['dsync.deleted', 'dsync.group.deleted', 'dsync.user.deleted', 'dsync.group.user_removed'];
-    await waitForWebhooks(receiver, (received) => expected.every((name) => received.some((w) => w.event === name)));
+    // Every group and user of the directory is deleted and each delivery is sent on its own, so wait for the
+    // pinned records themselves rather than the first event of each name.
+    const arrived =
+      (event: string, match: (d: any) => boolean) => (received: NonNullable<typeof receiver>['received']) =>
+        received.some((w) => w.event === event && match(w.data));
+    const expected = [
+      arrived('dsync.deleted', (d) => d.id === PINNED_DIRECTORY_ID),
+      arrived('dsync.group.deleted', (d) => d.id === PINNED_GROUP_ID),
+      arrived('dsync.user.deleted', (d) => d.id === PINNED_DIRECTORY_USER_ID),
+      arrived(
+        'dsync.group.user_removed',
+        (d) => d.user?.id === PINNED_DIRECTORY_USER_ID && d.group?.id === PINNED_GROUP_ID,
+      ),
+    ];
+    await waitForWebhooks(receiver, (received) => expected.every((ok) => ok(received)));
     const of = (name: string) => receiver!.received.filter((w) => w.event === name).map((w) => w.data);
 
     expect(of('dsync.deleted').map((d) => d.id)).toEqual([PINNED_DIRECTORY_ID]);
