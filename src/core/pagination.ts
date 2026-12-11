@@ -59,6 +59,7 @@ export function cursorPaginate<T extends Entity>(
 
   let startIndex = 0;
   let endIndex = filtered.length;
+  let backwards = false;
 
   if (options.after) {
     const afterIndex = filtered.findIndex((item) => item.id === options.after);
@@ -71,14 +72,16 @@ export function cursorPaginate<T extends Entity>(
     const beforeIndex = filtered.findIndex((item) => item.id === options.before);
     if (beforeIndex !== -1) {
       endIndex = beforeIndex;
+      backwards = !options.after;
     }
   }
 
   const window = filtered.slice(startIndex, endIndex);
-  const page = window.slice(0, limit);
+  // Paging backwards takes the items closest to the cursor, not the start of the list
+  const page = backwards ? window.slice(-limit) : window.slice(0, limit);
 
-  const hasMore = window.length > limit;
-  const hasPrev = startIndex > 0;
+  const hasMore = backwards || window.length > limit;
+  const hasPrev = backwards ? window.length > limit : startIndex > 0;
 
   return {
     data: page,
