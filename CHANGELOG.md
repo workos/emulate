@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.22.0](https://github.com/workos/emulate/compare/v0.21.0...v0.22.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **auth:** check client credentials, validate the body, verify real TOTP codes ([#223](https://github.com/workos/emulate/issues/223))
+
+### Features
+
+* **seed:** pin directory, directory group and directory user ids ([#225](https://github.com/workos/emulate/issues/225)) ([cc41900](https://github.com/workos/emulate/commit/cc41900769753dd0e9d21b6d4acfe3adcc6896bd))
+
+
+### Bug Fixes
+
+* **auth:** check client credentials, validate the body, verify real TOTP codes ([#223](https://github.com/workos/emulate/issues/223)) ([cf6477c](https://github.com/workos/emulate/commit/cf6477cea4e26efbfaa8e2432acd7ad455ddef2e))
+* **authorization:** list and remove a membership's organization-level roles as role assignments ([#220](https://github.com/workos/emulate/issues/220)) ([9854992](https://github.com/workos/emulate/commit/985499231aed384a7a67caafbb59e8f08d8a2f1d))
+* **metadata:** merge metadata on PUT and remove keys set to null ([#221](https://github.com/workos/emulate/issues/221)) ([09f7167](https://github.com/workos/emulate/commit/09f7167ea5059b7b54f464fbcf125e533bf5102a))
+* **oauth:** add client_id claim to client_credentials tokens ([#218](https://github.com/workos/emulate/issues/218)) ([268c577](https://github.com/workos/emulate/commit/268c57706a652664cfddbb0bf85bd09daa09d317))
+* **pagination:** return the items next to the cursor when paging with before ([#226](https://github.com/workos/emulate/issues/226)) ([14fcd38](https://github.com/workos/emulate/commit/14fcd3808956cd7151e29239471d080093230cc3))
+* **query:** refuse limit and order values production refuses ([#222](https://github.com/workos/emulate/issues/222)) ([c6934aa](https://github.com/workos/emulate/commit/c6934aa3d041754b869ef001788537a86538d5a8))
+
 ## [0.21.0](https://github.com/workos/emulate/compare/v0.20.1...v0.21.0) (2026-11-25)
 
 
