@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import {
   type RouteContext,
+  type ApiKeyMap,
+  isApiKeyEntryExpired,
   notFound,
   parseOAuthBody,
   WorkOSApiError,
@@ -28,6 +30,7 @@ import {
   formatAuthChallenge,
   acceptInvitation,
   findUserByEmail,
+  isValidEmail,
   requireEmailString,
   emailsMatch,
   activeOrganizationsFor,
@@ -41,6 +44,7 @@ import {
   touchFactorVerified,
   verifiedAuthFactors,
   verifyOneTimeCode,
+  verifyChallengeCode,
   type OneTimeCodeOutcome,
 } from '../helpers.js';
 import { renderConfiguredJwtTemplate } from '../jwt-template.js';
@@ -74,6 +78,140 @@ function codeVerifierMatches(challenge: string, method: string | null, codeVerif
   const derived =
     (method ?? 'S256') === 'S256' ? createHash('sha256').update(codeVerifier).digest('base64url') : codeVerifier;
   return derived === challenge;
+}
+
+/**
+ * The grants production's `UserlandAuthenticateGuard` lets through without a `client_secret` or
+ * a verified PKCE verifier: a refresh token and a device code are credentials of their own.
+ */
+const INHERENTLY_CREDENTIALED_GRANT_TYPES: ReadonlySet<unknown> = new Set([
+  'refresh_token',
+  'urn:ietf:params:oauth:grant-type:device_code',
+]);
+
+/** lodash's `startCase` for the snake_case names the DTOs use: `pending_authentication_token` → "Pending Authentication Token". */
+function startCase(field: string): string {
+  return field
+    .split('_')
+    .filter(Boolean)
+    .map((word) => word[0].toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
+/**
+ * One body field as production's authenticate DTOs declare it (userland-session-token.dto.ts):
+ * `IsStringWithErrorCode` and `IsNotEmptyWithErrorCode` on every field, `IsEmail` on an address,
+ * `IsOptional` where it may be left out. `emailFirst` marks the Magic Auth DTO, which lists
+ * `IsEmail` ahead of the other two, so a missing address there gets the email error instead;
+ * `requiredUnless` is its `ValidateIf`: no check at all once `user_id` names the user.
+ */
+interface AuthenticateField {
+  name: string;
+  required?: boolean;
+  email?: boolean;
+  emailFirst?: boolean;
+  requiredUnless?: string;
+}
+
+const AUTHENTICATE_BASE_FIELDS: AuthenticateField[] = [
+  { name: 'ip_address' },
+  { name: 'device_id' },
+  { name: 'user_agent' },
+  { name: 'client_secret' },
+  { name: 'signals_id' },
+];
+
+const AUTHENTICATE_GRANT_FIELDS: Record<string, AuthenticateField[]> = {
+  authorization_code: [
+    { name: 'code', required: true },
+    { name: 'invite_token' },
+    { name: 'invitation_token' },
+    { name: 'code_verifier' },
+    { name: 'pending_authentication_token' },
+    { name: 'signals_id' },
+  ],
+  password: [
+    { name: 'email', required: true, email: true },
+    { name: 'password', required: true },
+    { name: 'invite_token' },
+    { name: 'invitation_token' },
+    { name: 'radar_auth_attempt_id' },
+    { name: 'pending_authentication_token' },
+    { name: 'signals_id' },
+  ],
+  // `refresh_token` itself is optional to the DTO; its absence is the grant's own 400.
+  refresh_token: [{ name: 'refresh_token' }, { name: 'organization_id' }],
+  'urn:workos:oauth:grant-type:organization-selection': [
+    { name: 'organization_id', required: true },
+    { name: 'pending_authentication_token', required: true },
+  ],
+  'urn:workos:oauth:grant-type:email-verification:code': [
+    { name: 'code', required: true },
+    { name: 'pending_authentication_token', required: true },
+  ],
+  'urn:workos:oauth:grant-type:email-completion': [
+    { name: 'email', required: true, email: true },
+    { name: 'email_completion_token', required: true },
+    { name: 'signals_id' },
+  ],
+  'urn:workos:oauth:grant-type:magic-auth:code': [
+    { name: 'code', required: true },
+    { name: 'email', email: true, emailFirst: true, requiredUnless: 'user_id' },
+    { name: 'user_id' },
+    { name: 'link_authorization_code' },
+    { name: 'invite_token' },
+    { name: 'invitation_token' },
+    { name: 'radar_auth_attempt_id' },
+    { name: 'pending_authentication_token' },
+  ],
+  'urn:workos:oauth:grant-type:mfa-totp': [
+    { name: 'code', required: true },
+    { name: 'authentication_challenge_id', required: true },
+    { name: 'pending_authentication_token', required: true },
+  ],
+  'urn:workos:oauth:grant-type:radar-email-challenge:code': [
+    { name: 'code', required: true },
+    { name: 'radar_challenge_id', required: true },
+    { name: 'pending_authentication_token', required: true },
+  ],
+  'urn:workos:oauth:grant-type:radar-sms-challenge:code': [
+    { name: 'code', required: true },
+    { name: 'verification_id' },
+    { name: 'phone_number' },
+    { name: 'pending_authentication_token', required: true },
+  ],
+  'urn:ietf:params:oauth:grant-type:device_code': [{ name: 'device_code', required: true }],
+};
+
+/**
+ * Production's `ValidationWithErrorCodePipe` over one DTO: every failing field in declaration
+ * order, each reported by the first of its constraints to fail, as class-validator orders them.
+ * The pipe runs over the base body (grant_type and the optional context fields) and then over
+ * the grant's own DTO, so the base failures come back on their own.
+ */
+function validateAuthenticateFields(body: Record<string, unknown>, fields: AuthenticateField[]): void {
+  const errors: Array<{ code: string; message: string }> = [];
+  for (const field of fields) {
+    if (field.requiredUnless && body[field.requiredUnless]) continue;
+    const value = body[field.name];
+    const title = startCase(field.name);
+    const notEmpty = { code: `${field.name}_string_required`, message: `${title} must be a non-empty string.` };
+    const notString = { code: `${field.name}_string_required`, message: `${title} must be a string.` };
+    const notEmail = { code: `${field.name}_required`, message: `${title} must be a valid email address.` };
+    const required = field.required || field.requiredUnless !== undefined;
+    if (value === undefined || value === null) {
+      if (required) errors.push(field.emailFirst ? notEmail : notEmpty);
+    } else if (typeof value !== 'string') {
+      errors.push(field.emailFirst ? notEmail : notString);
+    } else if (value === '') {
+      errors.push(field.emailFirst ? notEmail : notEmpty);
+    } else if (field.email && !isValidEmail(value)) {
+      errors.push(notEmail);
+    }
+  }
+  if (errors.length > 0) {
+    throw new WorkOSApiError(422, 'Validation failed', 'invalid_request_parameters', errors);
+  }
 }
 
 /**
@@ -571,7 +709,7 @@ export function authRoutes(ctx: RouteContext): void {
         if (pending && unspentCode !== null) {
           // The mfa-totp grant's verdict and failure, with a spent challenge — expired, or
           // locked after three misses — replaced by a fresh one, as this page can issue it.
-          const outcome = verifyOneTimeCode(ws.authChallenges, pending, unspentCode);
+          const outcome = verifyChallengeCode(ws, pending, unspentCode);
           if (outcome === 'invalid') {
             failStep('MFA', oneTimeCodeError(outcome, pending.id));
             return challengePage('Incorrect code. Try again.');
@@ -834,13 +972,84 @@ export function authRoutes(ctx: RouteContext): void {
     const grantType = body.grant_type as string | undefined;
     const clientId = body.client_id as string | undefined;
 
+    // Production runs its guards before the body is validated or any grant reads it, in this
+    // order (USERLAND_AUTHENTICATE_GUARDS): the client id, PKCE, the client secret, and then the
+    // verdict on whether the request carried a credential at all. Hosted AuthKit's own
+    // `/x/authkit/users/authenticate` is guarded by its session bearer instead, which the emulator
+    // does not model, so the alias keeps answering without client credentials. PKCE is not a
+    // client credential, though: it binds the code to the client that asked for it, so the alias
+    // is held to it as well.
+    const isAuthkitAlias = c.req.path.startsWith('/x/authkit/');
+
+    // UserlandClientIdGuard. The emulator has one environment, so any id in the `client_`
+    // form names it; production resolves the id to an application and fails one it cannot.
+    if (!isAuthkitAlias) {
+      if (!clientId) {
+        throw new OauthApiError(400, 'invalid_request', 'Missing required parameter: client_id.');
+      }
+      if (typeof clientId !== 'string' || !clientId.startsWith('client_')) {
+        throw new OauthApiError(400, 'invalid_client', 'Invalid client id.');
+      }
+    }
+
+    // UserlandPkceGuard: a code minted against a challenge is redeemable only with the
+    // verifier that reproduces it, and a verifier offered for a code without a challenge —
+    // an unknown code included — is refused the same way. Either failure is the guard's, so
+    // it consumes nothing and records no authentication event.
+    let isPkceVerified = false;
+    if (grantType === 'authorization_code' && typeof body.code === 'string' && body.code) {
+      const codeVerifier = body.code_verifier;
+      const bound = ws.authCodes.findOneBy('code', body.code) ?? ws.ssoAuthorizations.findOneBy('code', body.code);
+      if (bound?.code_challenge) {
+        if (
+          typeof codeVerifier !== 'string' ||
+          !codeVerifier ||
+          !codeVerifierMatches(bound.code_challenge, bound.code_challenge_method, codeVerifier)
+        ) {
+          throw new OauthApiError(400, 'invalid_grant', 'Invalid code verifier.');
+        }
+        isPkceVerified = true;
+      } else if (codeVerifier) {
+        throw new OauthApiError(400, 'invalid_grant', 'Invalid code verifier.');
+      }
+    }
+
+    if (!isAuthkitAlias) {
+      // UserlandClientSecretGuard: a secret, when sent, is an API key of the environment —
+      // `keysService.findActiveByToken` there, the bearer allow-list here, expiry included. An
+      // own-property lookup, because the map is a plain object: `"constructor"` would otherwise
+      // find Object.prototype's and pass as a live key.
+      const clientSecret = body.client_secret;
+      let usedClientSecret = false;
+      if (clientSecret) {
+        const apiKeys = store.getData<ApiKeyMap>(STORE_KEYS.apiKeyMap) ?? {};
+        const apiKey =
+          typeof clientSecret === 'string' && Object.hasOwn(apiKeys, clientSecret) ? apiKeys[clientSecret] : undefined;
+        if (!apiKey || isApiKeyEntryExpired(apiKey)) {
+          throw new OauthApiError(400, 'invalid_client', 'Invalid client secret.');
+        }
+        usedClientSecret = true;
+      }
+
+      // UserlandAuthenticateGuard: something has to have credentialed the request. A missing
+      // secret reports as an invalid one, as production words it.
+      if (!usedClientSecret && !isPkceVerified && !INHERENTLY_CREDENTIALED_GRANT_TYPES.has(grantType)) {
+        throw new OauthApiError(400, 'invalid_client', 'Invalid client secret.');
+      }
+    }
+
     // Every malformed-request failure on this endpoint is OAuth-shaped, and not by inference:
     // the spec's authenticate 400 lists `invalid_request` among its {error, error_description}
     // variants and nowhere among its {code, message} ones. So the shape here is decided by the
     // *failure*, not only by the grant — a grant whose credential failures are plain
     // (`password`, Magic Auth) still reports a missing parameter OAuth-style.
-    if (!grantType) {
-      throw new OauthApiError(400, 'invalid_request', 'grant_type is required.');
+    // Then the body, as production's ValidationWithErrorCodePipe reports it: 422 with one entry per
+    // failing field. grant_type is IsNotEmpty then IsIn, so an absent or empty one is a missing
+    // string and any other value outside the list reports the list.
+    if (grantType === undefined || grantType === null || grantType === '') {
+      throw new WorkOSApiError(422, 'Validation failed', 'invalid_request_parameters', [
+        { code: 'grant_type_string_required', message: 'Grant Type must be a non-empty string.' },
+      ]);
     }
     // A grant_type production does not list fails its body validation before anything else
     // runs — before an invitation_token is looked at, before a grant handler could consume a
@@ -855,6 +1064,9 @@ export function authRoutes(ctx: RouteContext): void {
         },
       ]);
     }
+    // The base DTO's optional context fields, then the grant's own DTO.
+    validateAuthenticateFields(body, AUTHENTICATE_BASE_FIELDS);
+    validateAuthenticateFields(body, AUTHENTICATE_GRANT_FIELDS[grantType] ?? []);
 
     const requestIp = c.req.header('x-forwarded-for') ?? null;
     const requestUserAgent = c.req.header('user-agent') ?? null;
@@ -937,31 +1149,8 @@ export function authRoutes(ctx: RouteContext): void {
         );
       }
 
-      // A challenge bound this code when /user_management/authorize handed the request to
-      // /sso/authorize, and the exchange holds it to the verifier exactly as it holds a hosted
-      // code (RFC 7636 §4.6): a missing verifier is a malformed request, a wrong one fails the
-      // grant the way an unknown code does, and either leaves the code unspent.
-      if (ssoAuth.code_challenge) {
-        const codeVerifier = body.code_verifier as string | undefined;
-        if (!codeVerifier) {
-          throw new OauthApiError(400, 'invalid_request', 'code_verifier is required.');
-        }
-        if (!codeVerifierMatches(ssoAuth.code_challenge, ssoAuth.code_challenge_method, codeVerifier)) {
-          failAuth(
-            'SSO',
-            {
-              email: profile?.email,
-              userId: findUserByEmail(ws, profile?.email ?? '')?.id ?? null,
-              sso: {
-                organization_id: ssoAuth.organization_id,
-                connection_id: ssoAuth.connection_id,
-                session_id: null,
-              },
-            },
-            new OauthApiError(400, 'invalid_grant', `The code '${code}' has expired or is invalid.`),
-          );
-        }
-      }
+      // A challenge bound to this code was held to its verifier by the PKCE guard above, before
+      // the grant ran, as production's guard does.
 
       // The same emulator-state failure /sso/token names, for the same reason: an authorization
       // pointing at a profile that no longer exists is not a request anyone can fix by sending
@@ -1143,7 +1332,6 @@ export function authRoutes(ctx: RouteContext): void {
     switch (grantType) {
       case 'authorization_code': {
         const code = body.code as string;
-        if (!code) throw new OauthApiError(400, 'invalid_request', 'code is required.');
 
         // Production does not distinguish unknown from expired codes: both fail OAuth-style
         // as invalid_grant with the same description.
@@ -1184,24 +1372,7 @@ export function authRoutes(ctx: RouteContext): void {
           );
         }
 
-        if (authCode.code_challenge) {
-          const codeVerifier = body.code_verifier as string;
-          if (!codeVerifier) {
-            throw new OauthApiError(400, 'invalid_request', 'code_verifier is required.');
-          }
-          if (!codeVerifierMatches(authCode.code_challenge, authCode.code_challenge_method, codeVerifier)) {
-            // A failed verifier is a failure of the authorization_code grant, so it fails the
-            // same OAuth-style way an unknown code does (RFC 7636 §4.6). Leaving it plain put
-            // the shape of a failure at odds with the reason for it, on the one path every
-            // PKCE client takes. The spec does enumerate `invalid_grant` for authenticate, as
-            // an {error, error_description} variant, so this is not inference from RFC alone.
-            failAuth(
-              'OAuth',
-              { userId: authCode.user_id, email: ws.users.get(authCode.user_id)?.email },
-              new OauthApiError(400, 'invalid_grant', `The code '${code}' has expired or is invalid.`),
-            );
-          }
-        }
+        // A code_challenge on this code was already held to its verifier by the PKCE guard.
 
         user = ws.users.get(authCode.user_id);
         // The third grant to need this guard, and the one an AuthKit callback actually takes:
@@ -1257,9 +1428,6 @@ export function authRoutes(ctx: RouteContext): void {
       case 'password': {
         const email = requireEmailString(body.email);
         const password = body.password as string;
-        if (!email || !password) {
-          throw new OauthApiError(400, 'invalid_request', 'email and password are required.');
-        }
 
         user = findUserByEmail(ws, email);
         if (!user || !user.password_hash || !verifyPassword(password, user.password_hash)) {
@@ -1298,17 +1466,15 @@ export function authRoutes(ctx: RouteContext): void {
       case 'urn:workos:oauth:grant-type:magic-auth:code': {
         const code = body.code as string;
         const email = requireEmailString(body.email);
-        if (!code || !email) {
-          throw new OauthApiError(400, 'invalid_request', 'code and email are required.');
-        }
 
         // Production resolves the code by the email, not the email by the code: the user is
         // looked up (case-insensitively, as code creation resolves them) and the code compared
         // against the latest one issued to them. An address with no account, or an account never
         // sent a code, is a 404 — there is nothing to verify against — and an earlier code is
         // simply not the latest, so it fails as invalid while counting against the latest.
-        const magicUser = findUserByEmail(ws, email);
-        if (!magicUser) throw notFound('User', email);
+        // The DTO lets `user_id` name the user in place of `email`.
+        const magicUser = email ? findUserByEmail(ws, email) : ws.users.get(body.user_id as string);
+        if (!magicUser) throw notFound('User', email || (body.user_id as string));
         // Production's 404 here names the email factor it could not find for the user: a user
         // never sent a code has no such factor, which is what no record means in the emulator.
         // Only a code sent to the user's current address counts: production keys the email factor
@@ -1340,10 +1506,7 @@ export function authRoutes(ctx: RouteContext): void {
         // (`serializeAuthenticateWithEmailVerificationOptions` in @workos-inc/node), which is the
         // token the gate above hands out. Production's request schema has no other way to name
         // the user: a `user_id` is not read, so a call that relied on one here would fail there.
-        const pendingToken = body.pending_authentication_token as string | undefined;
-        if (!code || !pendingToken) {
-          throw new OauthApiError(400, 'invalid_request', 'code and pending_authentication_token are required.');
-        }
+        const pendingToken = body.pending_authentication_token as string;
         const pending = requirePendingAuth(pendingToken, grantType);
         const userId = pending.user_id;
 
@@ -1383,9 +1546,10 @@ export function authRoutes(ctx: RouteContext): void {
       }
 
       case 'refresh_token': {
-        const token = body.refresh_token as string;
+        // Optional to the DTO; the grant itself is what misses it.
+        const token = body.refresh_token as string | undefined;
         if (!token) {
-          throw new OauthApiError(400, 'invalid_request', 'refresh_token is required.');
+          throw new OauthApiError(400, 'invalid_request', 'Missing refresh token.');
         }
 
         const presented = ws.refreshTokens.findOneBy('token', token);
@@ -1488,14 +1652,6 @@ export function authRoutes(ctx: RouteContext): void {
         const pendingToken = body.pending_authentication_token as string;
         const challengeId = body.authentication_challenge_id as string;
 
-        if (!code || !pendingToken || !challengeId) {
-          throw new OauthApiError(
-            400,
-            'invalid_request',
-            'code, pending_authentication_token, and authentication_challenge_id are required.',
-          );
-        }
-
         const pending = requirePendingAuth(pendingToken, grantType);
 
         const challenge = ws.authChallenges.get(challengeId);
@@ -1514,10 +1670,10 @@ export function authRoutes(ctx: RouteContext): void {
             'user_mismatch',
           );
         }
-        // The stored code stands in for the TOTP production derives from the factor's secret;
-        // the verdict and the failures around it — expired, already used, three misses — are
-        // production's, naming the challenge rather than an email.
-        const outcome = verifyOneTimeCode(ws.authChallenges, challenge, code);
+        // A TOTP code from the factor's secret verifies, as production's does, and so does the
+        // code stored on the challenge; the verdict and the failures around it — expired, already
+        // used, three misses — are production's, naming the challenge rather than an email.
+        const outcome = verifyChallengeCode(ws, challenge, code);
         if (outcome !== 'valid') {
           failAuth(
             'MFA',
@@ -1550,14 +1706,6 @@ export function authRoutes(ctx: RouteContext): void {
       case 'urn:workos:oauth:grant-type:organization-selection': {
         const pendingToken = body.pending_authentication_token as string;
         const orgId = body.organization_id as string;
-
-        if (!pendingToken || !orgId) {
-          throw new OauthApiError(
-            400,
-            'invalid_request',
-            'pending_authentication_token and organization_id are required.',
-          );
-        }
 
         const pending = requirePendingAuth(pendingToken, grantType);
 
@@ -1594,9 +1742,6 @@ export function authRoutes(ctx: RouteContext): void {
 
       case 'urn:ietf:params:oauth:grant-type:device_code': {
         const deviceCode = body.device_code as string;
-        if (!deviceCode) {
-          throw new OauthApiError(400, 'invalid_request', 'device_code is required.');
-        }
 
         // The spec renders every device-flow code as {error, error_description}, so the three
         // this endpoint can reach — invalid_grant, expired_token, authorization_pending — are

@@ -228,7 +228,12 @@ describe('Interactive Auth Mode with the password step', () => {
     const res = await fetch(`${emulator.url}/user_management/authenticate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code, client_id: 'client_test' }),
+      body: JSON.stringify({
+        grant_type: 'authorization_code',
+        code,
+        client_id: 'client_test',
+        client_secret: emulator.apiKey,
+      }),
     });
     expect(res.status).toBe(200);
     return (await res.json()) as Record<string, any>;

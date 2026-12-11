@@ -225,7 +225,12 @@ describe('end-to-end login flow (workos.com/docs story)', () => {
     const authRes = await fetch(`${emulator.url}/user_management/authenticate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code, client_id: 'client_e2e' }),
+      body: JSON.stringify({
+        grant_type: 'authorization_code',
+        code,
+        client_id: 'client_e2e',
+        client_secret: emulator.apiKey,
+      }),
     });
     expect(authRes.status).toBe(200);
     const auth = (await authRes.json()) as any;
@@ -255,7 +260,13 @@ describe('end-to-end login flow (workos.com/docs story)', () => {
     const res = await fetch(`${emulator.url}/user_management/authenticate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'password', email, password: 'correct horse battery staple' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: emulator.apiKey,
+        grant_type: 'password',
+        email,
+        password: 'correct horse battery staple',
+      }),
     });
     expect(res.status).toBe(200);
 
@@ -282,7 +293,13 @@ describe('end-to-end login flow (workos.com/docs story)', () => {
     const authRes = await fetch(`${emulator.url}/user_management/authenticate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'urn:workos:oauth:grant-type:magic-auth:code', code, email }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: emulator.apiKey,
+        grant_type: 'urn:workos:oauth:grant-type:magic-auth:code',
+        code,
+        email,
+      }),
     });
     expect(authRes.status).toBe(200);
 
@@ -297,7 +314,13 @@ describe('end-to-end login flow (workos.com/docs story)', () => {
     const res = await fetch(`${emulator.url}/user_management/authenticate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'password', email, password: 'wrong password' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: emulator.apiKey,
+        grant_type: 'password',
+        email,
+        password: 'wrong password',
+      }),
     });
     expect(res.status).toBe(400);
 
@@ -338,7 +361,13 @@ describe('end-to-end login flow (workos.com/docs story)', () => {
     const loginRes = await fetch(`${emulator.url}/user_management/authenticate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'password', email, password: 'an even better passphrase' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: emulator.apiKey,
+        grant_type: 'password',
+        email,
+        password: 'an even better passphrase',
+      }),
     });
     expect(loginRes.status).toBe(200);
     await waitForWebhook('authentication.password_succeeded', { after: cursor });
@@ -362,7 +391,13 @@ describe('end-to-end login flow (workos.com/docs story)', () => {
     const passwordRes = await fetch(`${emulator.url}/user_management/authenticate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'password', email, password: 'an even better passphrase' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: emulator.apiKey,
+        grant_type: 'password',
+        email,
+        password: 'an even better passphrase',
+      }),
     });
     expect(passwordRes.status).toBe(403);
     const passwordChallenge = (await passwordRes.json()) as any;
@@ -402,7 +437,13 @@ describe('end-to-end login flow (workos.com/docs story)', () => {
     const passwordRes = await fetch(`${emulator.url}/user_management/authenticate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'password', email, password: 'an even better passphrase' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: emulator.apiKey,
+        grant_type: 'password',
+        email,
+        password: 'an even better passphrase',
+      }),
     });
     expect(passwordRes.status).toBe(403);
     const passwordChallenge = (await passwordRes.json()) as any;
@@ -426,6 +467,8 @@ describe('end-to-end login flow (workos.com/docs story)', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: emulator.apiKey,
         grant_type: 'urn:workos:oauth:grant-type:mfa-totp',
         code: challengeCode,
         pending_authentication_token: pendingToken,

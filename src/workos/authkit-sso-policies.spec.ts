@@ -88,7 +88,13 @@ describe('Hosted AuthKit SSO policies', () => {
     const res = await fetch(`${emulator!.url}/user_management/authenticate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'authorization_code', code, client_id: 'client_x', ...extra }),
+      body: JSON.stringify({
+        grant_type: 'authorization_code',
+        code,
+        client_id: 'client_x',
+        client_secret: 'sk_test_default',
+        ...extra,
+      }),
     });
     return { status: res.status, body: (await res.json()) as Record<string, any> };
   }

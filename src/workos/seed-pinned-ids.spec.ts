@@ -131,7 +131,13 @@ describe('Seeding pinned organization, user and membership ids', () => {
     const loginRes = await fetch(`${emulator.url}/user_management/authenticate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'password', email: 'operator@acme.com', password: 'secret' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: emulator.apiKey,
+        grant_type: 'password',
+        email: 'operator@acme.com',
+        password: 'secret',
+      }),
     });
     expect(loginRes.status).toBe(200);
     const login = (await loginRes.json()) as any;
@@ -143,6 +149,8 @@ describe('Seeding pinned organization, user and membership ids', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: emulator.apiKey,
         grant_type: 'refresh_token',
         refresh_token: login.refresh_token,
         organization_id: PINNED_ORG_ID,

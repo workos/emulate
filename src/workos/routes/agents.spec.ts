@@ -149,7 +149,13 @@ describe('Agent Auth routes', () => {
     const res = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'password', email, password }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_agents',
+        grant_type: 'password',
+        email,
+        password,
+      }),
     });
     expect(res.status).toBe(200);
     return json(res);

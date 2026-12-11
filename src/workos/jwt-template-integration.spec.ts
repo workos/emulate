@@ -477,10 +477,12 @@ describe('Pinned signing key and issuer', () => {
       seed: { users: [{ email: 'alice@acme.com', password: 'test123', email_verified: true }] },
     });
 
-    const res = await fetch(`${emulator.url}/user_management/authenticate`, {
+    // The public route requires a client, as production does. Hosted AuthKit's alias, which the
+    // API key authenticates instead, is the one grant path that binds none, so it is where the
+    // bare issuer is minted.
+    const res = await fetch(`${emulator.url}/x/authkit/users/authenticate`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      // No client_id: the emulator accepts the grant, and `aud` falls back to a placeholder.
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${emulator.apiKey}` },
       body: JSON.stringify({ grant_type: 'password', email: 'alice@acme.com', password: 'test123' }),
     });
     const body = (await res.json()) as any;
