@@ -13,7 +13,7 @@ import type { WorkOSRole, WorkOSPermission } from './entities.js';
 import type { EventBus } from './event-bus.js';
 import { getWorkOSStore } from './store.js';
 import { DEFAULT_RESOURCE_TYPE_SLUG, EVENTS, STORE_KEYS } from './constants.js';
-import { formatRole, formatPermission } from './helpers.js';
+import { formatRole, formatEnvironmentRoleEvent, formatPermission } from './helpers.js';
 import { membershipRoleSlugs } from './membership-roles.js';
 import {
   type BodyRules,
@@ -155,7 +155,7 @@ export function replaceRolePermissions(ws: WorkOSStore, roleId: string, permissi
 export function emitRolePermissionsUpdated(store: Store, ws: WorkOSStore, role: WorkOSRole): void {
   store.getData<EventBus>(STORE_KEYS.eventBus)?.emit({
     event: role.type === 'OrganizationRole' ? EVENTS.organizationRoleUpdated : EVENTS.roleUpdated,
-    data: formatRole(role, ws),
+    data: role.type === 'OrganizationRole' ? formatRole(role, ws) : formatEnvironmentRoleEvent(role, ws),
   });
 }
 
