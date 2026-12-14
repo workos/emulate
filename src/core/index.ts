@@ -67,4 +67,5 @@ export {
   removeErrorHook,
   getErrorHooks,
   setErrorHooks,
+  cancelPendingDelays,
 } from './error-hooks.js';
