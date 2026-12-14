@@ -347,7 +347,10 @@ assignment (one derived from a native group's grant included); production's
 `role_has_group_role_mappings` cannot arise, because the emulator resolves directory group
 mappings onto memberships when it seeds them. Attaching an unknown permission slug to a role is
 `422` `invalid_permission_slug`; removing a permission an organization role does not hold answers
-with the role unchanged.
+with the role unchanged. Replacing the set, attaching one permission, or removing one moves the
+role's `updated_at` to the time of that change, both on the role and on the `role.updated` or
+`organization_role.updated` event. Leaving the set as it is does not move `updated_at` and emits
+nothing.
 
 `PUT /authorization/organizations/{id}/roles/priority` takes `role_priority_order`: every slug that
 applies to the organization, environment roles included (an organization role shadows an

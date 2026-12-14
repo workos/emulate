@@ -1,18 +1,9 @@
 import type { Context } from 'hono';
-import {
-  type RouteContext,
-  type Store,
-  ID_PREFIXES,
-  WorkOSApiError,
-  generateId,
-  notFound,
-  parseJsonBody,
-} from '../core/index.js';
+import { type RouteContext, ID_PREFIXES, WorkOSApiError, generateId, notFound, parseJsonBody } from '../core/index.js';
 import type { WorkOSStore } from './store.js';
 import type { WorkOSRole, WorkOSPermission } from './entities.js';
-import type { EventBus } from './event-bus.js';
 import { getWorkOSStore } from './store.js';
-import { DEFAULT_RESOURCE_TYPE_SLUG, EVENTS, STORE_KEYS } from './constants.js';
+import { DEFAULT_RESOURCE_TYPE_SLUG } from './constants.js';
 import { formatRole, formatPermission } from './helpers.js';
 import { membershipRoleSlugs } from './membership-roles.js';
 import {
@@ -147,16 +138,15 @@ export function replaceRolePermissions(ws: WorkOSStore, roleId: string, permissi
 }
 
 /**
- * Production emits `role.updated` (or `organization_role.updated`) when a
- * role's permission set changes through the permissions endpoints without
- * touching the role row, so this goes to the bus directly rather than through
- * the collection hooks.
+ * A permission-set change is a role update. Production moves `updated_at`, and
+ * the `role.updated` (or `organization_role.updated`) payload carries that stamp.
+ * `roles.update` does both: it stamps the row, and the collection hook emits the
+ * event. `formatRole` reads the join table, which the caller has already rewritten,
+ * so the event and the response share the new stamp. Call it only when the set
+ * actually changed; an unchanged set leaves the row alone and emits nothing.
  */
-export function emitRolePermissionsUpdated(store: Store, ws: WorkOSStore, role: WorkOSRole): void {
-  store.getData<EventBus>(STORE_KEYS.eventBus)?.emit({
-    event: role.type === 'OrganizationRole' ? EVENTS.organizationRoleUpdated : EVENTS.roleUpdated,
-    data: formatRole(role, ws),
-  });
+export function stampRoleUpdatedAt(ws: WorkOSStore, role: WorkOSRole): WorkOSRole {
+  return ws.roles.update(role.id, {})!;
 }
 
 /**
@@ -338,10 +328,10 @@ export function registerRoleRoutes(ctx: RouteContext, config: RoleRouteConfig): 
   app.put(`${pathPrefix}/:slug/permissions`, async (c) => {
     const body = await parseJsonBody(c);
     validateBody(body, ROLE_PERMISSIONS_SET_RULES);
-    const role = config.requireRole(ws, c);
+    let role = config.requireRole(ws, c);
 
     if (replaceRolePermissions(ws, role.id, body.permissions as string[])) {
-      emitRolePermissionsUpdated(store, ws, role);
+      role = stampRoleUpdatedAt(ws, role);
     }
     return c.json(formatRole(role, ws));
   });
@@ -349,14 +339,14 @@ export function registerRoleRoutes(ctx: RouteContext, config: RoleRouteConfig): 
   app.post(`${pathPrefix}/:slug/permissions`, async (c) => {
     const body = await parseJsonBody(c);
     validateBody(body, ROLE_PERMISSION_ADD_RULES);
-    const role = config.requireRole(ws, c);
+    let role = config.requireRole(ws, c);
     const permission = requirePermissionBySlug(ws, body.slug as string);
 
     // Re-attaching is a no-op rather than a duplicate join row, and emits nothing.
     const attached = ws.rolePermissions.findBy('role_id', role.id).some((rp) => rp.permission_id === permission.id);
     if (!attached) {
       ws.rolePermissions.insert({ role_id: role.id, permission_id: permission.id });
-      emitRolePermissionsUpdated(store, ws, role);
+      role = stampRoleUpdatedAt(ws, role);
     }
 
     return c.json(formatRole(role, ws));
