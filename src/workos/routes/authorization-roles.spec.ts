@@ -519,6 +519,18 @@ describe('Authorization environment role routes', () => {
     const role = await json(await req('/authorization/roles/editor'));
     expect(role.id).toMatch(/^role_/);
     expect(role).toMatchObject({ name: 'Editor', description: 'A role' });
+
+    // PATCH emits through the roles collection's onUpdate hook, not the permissions helper
+    const patched = await req('/authorization/roles/editor', {
+      method: 'PATCH',
+      body: JSON.stringify({ name: 'Editor Two' }),
+    });
+    expect(patched.status).toBe(200);
+    expect(await json(patched)).toMatchObject({ id: role.id, name: 'Editor Two', description: 'A role' });
+    const afterPatch = getWorkOSStore(store).events.findBy('event', 'role.updated');
+    expect(afterPatch).toHaveLength(2);
+    expect(Object.keys(afterPatch[1]!.data).sort()).toEqual(eventKeys);
+    expect(afterPatch[1]!.data).toMatchObject({ object: 'role', slug: 'editor', permissions: ['posts:read'] });
   });
 
   it('emits role.deleted without permissions, as production does', async () => {
