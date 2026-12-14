@@ -254,6 +254,7 @@ All events are also queryable at `GET /events`. The `events` filter is required,
 ## Error Hooks
 
 Error hooks let you force the emulator to return non-200 responses so you can test how your app handles WorkOS API failures (422, 500, etc.).
+A hook can also delay a request. See [Slow responses](#slow-responses).
 
 `@workos/emulate/core` exports the two error classes the emulator itself throws, for hooks that need to
 raise a failure rather than describe one: `WorkOSApiError(status, message, code)` renders the plain
@@ -287,15 +288,21 @@ errorHooks:
     path: /organizations
     status: 503
     count: 3
+
+  # Make the token endpoint slow. The route still answers the request.
+  - method: POST
+    path: /oauth2/token
+    delayMs: 2000
 ```
 
-| Field    | Required | Description                                                                                                       |
-| -------- | -------- | ----------------------------------------------------------------------------------------------------------------- |
-| `method` | yes      | HTTP method to match (`GET`, `POST`, etc.) or `*` for any                                                         |
-| `path`   | yes      | URL path to match — exact (`/user_management/users`), prefix with wildcard (`/user_management/*`), or `*` for all |
-| `status` | yes      | HTTP status code to return                                                                                        |
-| `body`   | no       | Custom JSON response body (`message`, `code`, `errors`). A sensible default is used when omitted.                 |
-| `count`  | no       | Number of times the hook fires before it auto-removes. Omit for unlimited.                                        |
+| Field     | Required                     | Description                                                                                                       |
+| --------- | ---------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `method`  | yes                          | HTTP method to match (`GET`, `POST`, etc.) or `*` for any                                                         |
+| `path`    | yes                          | URL path to match — exact (`/user_management/users`), prefix with wildcard (`/user_management/*`), or `*` for all |
+| `status`  | yes, unless `delayMs` is set | HTTP status code to return. A hook with no `status` lets the route answer the request.                            |
+| `body`    | no                           | Custom JSON response body (`message`, `code`, `errors`). A sensible default is used when omitted.                 |
+| `count`   | no                           | Number of times the hook fires before it auto-removes. Omit for unlimited.                                        |
+| `delayMs` | no                           | Time in milliseconds that the emulator waits before the hook answers. See [Slow responses](#slow-responses).      |
 
 ### Runtime HTTP API
 
@@ -310,9 +317,16 @@ curl -X POST http://localhost:4100/_emulate/hooks \
   -H "Content-Type: application/json" \
   -d '{"method":"GET","path":"/user_management/users","status":500}'
 
+# Add a delay hook: the next 5 token requests take 2 seconds each
+curl -X POST http://localhost:4100/_emulate/hooks \
+  -H "Content-Type: application/json" \
+  -d '{"method":"POST","path":"/oauth2/token","delayMs":2000,"count":5}'
+
 # Remove a hook by ID
 curl -X DELETE http://localhost:4100/_emulate/hooks/hook_abc123
 ```
+
+A hook that fails validation gets a `400` with the reason in `message`.
 
 ### Programmatic API
 
@@ -338,6 +352,33 @@ emulator.listErrorHooks();
 // reset() clears all hooks and re-seeds from the original config
 emulator.reset();
 ```
+
+### Slow responses
+
+Set `delayMs` on a hook to make a route slow. Use a slow route to test client timeouts, loading
+states and latency alerts. The emulator does not model production latency: the delay is the value
+that you set.
+
+```ts
+// Each token request takes 2 seconds. Then the route answers as usual.
+emulator.addErrorHook({ method: 'POST', path: '/oauth2/token', delayMs: 2000 });
+
+// The first 3 requests fail with a 503 after 1 second.
+emulator.addErrorHook({ method: 'GET', path: '/organizations', status: 503, delayMs: 1000, count: 3 });
+```
+
+| Condition                                         | Result                                                              |
+| ------------------------------------------------- | ------------------------------------------------------------------- |
+| The hook has `delayMs` and no `status`            | The emulator waits, then the route answers the request              |
+| The hook has `delayMs` and `status`               | The emulator waits, then returns the forced response                |
+| The client disconnects before the delay ends      | The request does not run                                            |
+| `reset()` or `close()` runs before the delay ends | The request does not run, and a connected client gets a `503`       |
+| The request fails API key authentication          | The `401` returns with no delay, because hooks run after that check |
+
+- The first hook that matches a request wins. A delay hook that matches first hides a later error
+  hook. For a slow failure, set `delayMs` and `status` on one hook.
+- A hook uses its `count` when the request arrives, not when the delay ends.
+- `delayMs` is a number from `0` to `2147483647`.
 
 ### Advanced Error Hook Examples
 

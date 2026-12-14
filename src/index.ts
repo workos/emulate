@@ -4,6 +4,7 @@ import {
   addErrorHook,
   removeErrorHook,
   getErrorHooks,
+  cancelPendingDelays,
   type ErrorHook,
   type ErrorHookInput,
   type Store,
@@ -18,13 +19,16 @@ import { parseJsonBody } from './core/index.js';
 export interface ErrorHookSeedConfig {
   method: string;
   path: string;
-  status: number;
+  /** The status of the forced response. Omit it with `delayMs` to delay the request and let it continue. */
+  status?: number;
   body?: {
     message?: string;
     code?: string;
     errors?: Array<{ field: string; code: string; message?: string }>;
   };
   count?: number;
+  /** The time in milliseconds that the emulator waits before the hook answers the request. */
+  delayMs?: number;
 }
 
 export interface EmulatorSeedConfig {
@@ -181,17 +185,24 @@ export async function createEmulator(options: EmulatorOptions = {}): Promise<Emu
     const method = body.method as string | undefined;
     const path = body.path as string | undefined;
     const status = body.status as number | undefined;
-    if (!method || !path || !status) {
-      return c.json({ message: 'method, path, and status are required', code: 'bad_request' }, 400);
+    const delayMs = body.delayMs as number | undefined;
+    if (!method || !path || (!status && delayMs === undefined)) {
+      return c.json({ message: 'method, path, and status or delayMs are required', code: 'bad_request' }, 400);
     }
-    const hook = addErrorHook(store, {
-      method,
-      path,
-      status,
-      body: body.body as ErrorHookInput['body'],
-      count: body.count as number | undefined,
-    });
-    return c.json(hook, 201);
+    try {
+      const hook = addErrorHook(store, {
+        method,
+        path,
+        status,
+        body: body.body as ErrorHookInput['body'],
+        count: body.count as number | undefined,
+        delayMs,
+      });
+      return c.json(hook, 201);
+    } catch (error) {
+      // `addErrorHook` throws only for a hook that fails validation.
+      return c.json({ message: (error as Error).message, code: 'bad_request' }, 400);
+    }
   });
 
   app.delete('/_emulate/hooks/:id', (c) => {
@@ -284,6 +295,7 @@ export async function createEmulator(options: EmulatorOptions = {}): Promise<Emu
           'Resource lifecycle events (user.created, organization.created, etc.) will still work. ' +
           'If you need authentication events after reset, create a new emulator instance instead.',
       );
+      cancelPendingDelays(store);
       store.reset();
       // store.reset() drops the apiKeyMap data entry, but the auth middleware still holds
       // the original `apiKeys` object by reference. Restore that same object in place (to
@@ -300,7 +312,11 @@ export async function createEmulator(options: EmulatorOptions = {}): Promise<Emu
       // will not work after reset. This is acceptable for test scenarios where
       // reset is primarily used, but not for production use.
     },
-    close: closeServers,
+    close() {
+      // A delay in flight holds its connection open, and `server.close()` waits for it.
+      cancelPendingDelays(store);
+      return closeServers();
+    },
     addErrorHook(hook: ErrorHookInput): ErrorHook {
       return addErrorHook(store, hook);
     },

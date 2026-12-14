@@ -171,7 +171,7 @@ describe('Error Hooks Integration Tests', () => {
         path: '/test',
         status: 700 as any, // Invalid status
       });
-    }).toThrow('Error hook validation failed: status is required and must be a valid HTTP status code');
+    }).toThrow('Error hook validation failed: status must be a valid HTTP status code');
 
     expect(() => {
       emulator.addErrorHook({
@@ -318,5 +318,121 @@ describe('Error Hooks Integration Tests', () => {
 
     emulator.removeErrorHook(hook1.id);
     emulator.removeErrorHook(hook2.id);
+  });
+});
+
+describe('Error hook delays over HTTP', () => {
+  let emulator: Emulator;
+
+  beforeAll(async () => {
+    emulator = await createEmulator({
+      port: 0,
+      seed: { errorHooks: [{ method: 'POST', path: '/oauth2/token', delayMs: 80 }] },
+    });
+  });
+
+  afterAll(async () => {
+    await emulator.close();
+  });
+
+  const auth = () => ({ 'Content-Type': 'application/json', Authorization: `Bearer ${emulator.apiKey}` });
+  const organizationCount = async () =>
+    ((await (await fetch(`${emulator.url}/organizations`, { headers: auth() })).json()) as any).data.length;
+
+  it('delays a seeded route and lets the route answer', async () => {
+    expect(emulator.listErrorHooks()).toMatchObject([{ method: 'POST', path: '/oauth2/token', delayMs: 80 }]);
+
+    const start = performance.now();
+    const res = await fetch(`${emulator.url}/oauth2/token`, {
+      method: 'POST',
+      body: new URLSearchParams({ grant_type: 'client_credentials', client_id: 'client_unknown' }),
+    });
+    const elapsed = performance.now() - start;
+
+    // The token route answers, not the hook: an unknown client is its `invalid_client`.
+    expect(res.status).toBe(401);
+    expect(((await res.json()) as any).error).toBe('invalid_client');
+    expect(elapsed).toBeGreaterThanOrEqual(75);
+  });
+
+  it('adds a delay hook through the runtime API', async () => {
+    const res = await fetch(`${emulator.url}/_emulate/hooks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ method: 'GET', path: '/organizations', delayMs: 30, count: 1 }),
+    });
+
+    expect(res.status).toBe(201);
+    const hook = (await res.json()) as any;
+    expect(hook).toMatchObject({ method: 'GET', path: '/organizations', delayMs: 30, count: 1 });
+    expect(hook.status).toBeUndefined();
+
+    emulator.removeErrorHook(hook.id);
+  });
+
+  it('refuses an invalid hook through the runtime API with a 400', async () => {
+    const post = (body: unknown) =>
+      fetch(`${emulator.url}/_emulate/hooks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+
+    const neither = await post({ method: 'GET', path: '/organizations' });
+    expect(neither.status).toBe(400);
+    expect(((await neither.json()) as any).message).toBe('method, path, and status or delayMs are required');
+
+    const negative = await post({ method: 'GET', path: '/organizations', delayMs: -5 });
+    expect(negative.status).toBe(400);
+    expect(((await negative.json()) as any).message).toContain('delayMs must be a number from 0 to');
+  });
+
+  it('does not run the request when the client disconnects during the delay', async () => {
+    const hook = emulator.addErrorHook({ method: 'POST', path: '/organizations', delayMs: 300 });
+    const before = await organizationCount();
+
+    const request = fetch(`${emulator.url}/organizations`, {
+      method: 'POST',
+      headers: auth(),
+      body: JSON.stringify({ name: 'Abandoned Org' }),
+      signal: AbortSignal.timeout(50),
+    });
+    await expect(request).rejects.toThrow();
+
+    // Wait past the end of the delay. A request that still ran creates the organization by then.
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    emulator.removeErrorHook(hook.id);
+    expect(await organizationCount()).toBe(before);
+  });
+
+  it('ends the delays in flight on reset and does not run their requests', async () => {
+    emulator.addErrorHook({ method: 'POST', path: '/organizations', delayMs: 30_000 });
+
+    const request = fetch(`${emulator.url}/organizations`, {
+      method: 'POST',
+      headers: auth(),
+      body: JSON.stringify({ name: 'Org From Before The Reset' }),
+    });
+    // Give the request time to reach the hook.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    emulator.reset();
+
+    const res = await request;
+    expect(res.status).toBe(503);
+    expect(await organizationCount()).toBe(0);
+  });
+
+  it('ends the delays in flight on close', async () => {
+    const other = await createEmulator({ port: 0 });
+    other.addErrorHook({ method: 'GET', path: '/organizations', delayMs: 30_000 });
+
+    const request = fetch(`${other.url}/organizations`, { headers: { Authorization: `Bearer ${other.apiKey}` } });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const start = performance.now();
+    await other.close();
+
+    // Without the cancel, `close()` waits for the full delay and then for the keep-alive timeout.
+    expect(performance.now() - start).toBeLessThan(2_000);
+    expect((await request).status).toBe(503);
   });
 });
