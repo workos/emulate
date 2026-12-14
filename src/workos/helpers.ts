@@ -1724,6 +1724,27 @@ export function formatRole(role: WorkOSRole, ws: WorkOSStore): Record<string, un
   };
 }
 
+/**
+ * The `data` of an environment-role event (`role.created`, `role.updated`, and
+ * `role.deleted` before `permissions` is removed). The event catalog lists
+ * `object`, `slug`, `resource_type_slug`, `permissions`, `created_at` and
+ * `updated_at`. `permissions` is always present, including `[]`. The REST Role
+ * (`id`, `name`, `description`, `type`, `organization_id`, `is_default_role`,
+ * `priority`) stays on `formatRole`. Organization-role events keep `formatRole`
+ * as well; they are a separate catalog object.
+ */
+export function formatEnvironmentRoleEvent(role: WorkOSRole, ws: WorkOSStore): Record<string, unknown> {
+  const full = formatRole(role, ws);
+  return {
+    object: full.object,
+    slug: full.slug,
+    resource_type_slug: full.resource_type_slug,
+    permissions: full.permissions,
+    created_at: full.created_at,
+    updated_at: full.updated_at,
+  };
+}
+
 export function formatPermission(p: WorkOSPermission): Record<string, unknown> {
   return {
     ...formatEntity(p),

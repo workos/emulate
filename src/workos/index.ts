@@ -77,6 +77,7 @@ import {
   formatSession,
   formatInvitation,
   formatRole,
+  formatEnvironmentRoleEvent,
   formatPermission,
   formatDirectoryActivatedEvent,
   formatDirectoryDeletedEvent,
@@ -1423,18 +1424,18 @@ export const workosPlugin: ServicePlugin = {
       onInsert: (r) =>
         eventBus.emit({
           event: r.type === 'OrganizationRole' ? EVENTS.organizationRoleCreated : EVENTS.roleCreated,
-          data: formatRole(r, ws),
+          data: r.type === 'OrganizationRole' ? formatRole(r, ws) : formatEnvironmentRoleEvent(r, ws),
         }),
       onUpdate: (r) =>
         eventBus.emit({
           event: r.type === 'OrganizationRole' ? EVENTS.organizationRoleUpdated : EVENTS.roleUpdated,
-          data: formatRole(r, ws),
+          data: r.type === 'OrganizationRole' ? formatRole(r, ws) : formatEnvironmentRoleEvent(r, ws),
         }),
       onDelete: (r) => {
         // The role routes delete the role row before cascading its joins, so the
         // permissions are still resolvable here. Production's organization_role.deleted
         // carries them; its role.deleted never does.
-        const data = formatRole(r, ws);
+        const data = r.type === 'OrganizationRole' ? formatRole(r, ws) : formatEnvironmentRoleEvent(r, ws);
         if (r.type === 'OrganizationRole') {
           eventBus.emit({ event: EVENTS.organizationRoleDeleted, data });
         } else {

@@ -488,6 +488,51 @@ describe('Authorization environment role routes', () => {
     expect(updates()).toHaveLength(2);
   });
 
+  it('emits environment role events with the event-catalog keys, not the REST role', async () => {
+    await req('/authorization/permissions', {
+      method: 'POST',
+      body: JSON.stringify({ slug: 'posts:read', name: 'Read posts' }),
+    });
+    await req('/authorization/roles', {
+      method: 'POST',
+      body: JSON.stringify({ slug: 'editor', name: 'Editor', description: 'A role' }),
+    });
+    await req('/authorization/roles/editor/permissions', {
+      method: 'PUT',
+      body: JSON.stringify({ permissions: ['posts:read'] }),
+    });
+
+    // Production's role.created / role.updated carry the catalog's six keys. The REST Role
+    // (id, name, description, and the rest) is a different object and stays on GET.
+    const eventKeys = ['created_at', 'object', 'permissions', 'resource_type_slug', 'slug', 'updated_at'];
+    const created = getWorkOSStore(store).events.findBy('event', 'role.created');
+    const updated = getWorkOSStore(store).events.findBy('event', 'role.updated');
+    expect(created).toHaveLength(1);
+    expect(Object.keys(created[0]!.data).sort()).toEqual(eventKeys);
+    expect(updated).toHaveLength(1);
+    expect(Object.keys(updated[0]!.data).sort()).toEqual(eventKeys);
+    expect(updated[0]!.data).toMatchObject({ object: 'role', slug: 'editor', permissions: ['posts:read'] });
+    expect(updated[0]!.data).not.toHaveProperty('id');
+    expect(updated[0]!.data).not.toHaveProperty('name');
+    expect(updated[0]!.data).not.toHaveProperty('description');
+
+    const role = await json(await req('/authorization/roles/editor'));
+    expect(role.id).toMatch(/^role_/);
+    expect(role).toMatchObject({ name: 'Editor', description: 'A role' });
+
+    // PATCH also emits role.updated through the roles collection's onUpdate hook
+    const patched = await req('/authorization/roles/editor', {
+      method: 'PATCH',
+      body: JSON.stringify({ name: 'Editor Two' }),
+    });
+    expect(patched.status).toBe(200);
+    expect(await json(patched)).toMatchObject({ id: role.id, name: 'Editor Two', description: 'A role' });
+    const afterPatch = getWorkOSStore(store).events.findBy('event', 'role.updated');
+    expect(afterPatch).toHaveLength(2);
+    expect(Object.keys(afterPatch[1]!.data).sort()).toEqual(eventKeys);
+    expect(afterPatch[1]!.data).toMatchObject({ object: 'role', slug: 'editor', permissions: ['posts:read'] });
+  });
+
   it("stamps updated_at when an environment role's permissions change", async () => {
     // Issue #227: replacing or attaching permissions left the role row alone, so the
     // response and the role.updated payload kept the previous updated_at.
@@ -569,6 +614,13 @@ describe('Authorization environment role routes', () => {
     const deleted = getWorkOSStore(store).events.findBy('event', 'role.deleted');
     expect(deleted).toHaveLength(1);
     expect(deleted[0]!.data).toMatchObject({ slug: 'doomed', resource_type_slug: 'organization' });
+    expect(Object.keys(deleted[0]!.data).sort()).toEqual([
+      'created_at',
+      'object',
+      'resource_type_slug',
+      'slug',
+      'updated_at',
+    ]);
     expect(deleted[0]!.data).not.toHaveProperty('permissions');
   });
 
