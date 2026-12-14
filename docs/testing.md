@@ -232,6 +232,15 @@ Authentication events carry the spec payload `{ type, status, user_id, email, ip
 | Roles & permissions                    | `role.*`, `organization_role.*`, `permission.*`                                                                                                                    |
 | API keys & feature flags               | `api_key.{created,updated,revoked}`, `flag.{created,updated,deleted}`                                                                                              |
 
+Environment role events contain the event catalog fields, not the REST Role:
+
+| Event                          | `data` fields                                                                         |
+| ------------------------------ | ------------------------------------------------------------------------------------- |
+| `role.created`, `role.updated` | `object`, `slug`, `resource_type_slug`, `permissions`, `created_at`, `updated_at`     |
+| `role.deleted`                 | `object`, `slug`, `resource_type_slug`, `created_at`, `updated_at` (no `permissions`) |
+
+When a role has no permissions, `permissions` is `[]`. The events do not contain `id`, `name`, `description`, `type`, `organization_id`, `is_default_role` or `priority`, as in production. A handler that reads `data.id`, `data.name` or `data.description` from a `role.*` event receives `undefined`. Use `GET /authorization/roles/:slug` to read these fields. The REST responses from `/authorization/roles` and the `organization_role.*` events stay the same.
+
 The full catalog (including names the emulator never emits, like `authentication.passkey_*` and `vault.*`) lives in `src/workos/generated/events.ts`, generated from the [`@workos/openapi-spec`](https://www.npmjs.com/package/@workos/openapi-spec) package.
 
 All events are also queryable at `GET /events`. The `events` filter is required, as in production — there is no "all events" listing — in any form an SDK sends it (`?events=user.created,user.updated`, repeated `?events=`, or `?events[]=`); a name outside the catalog is a 400 `invalid_events_request`, and so is `range_start` combined with `after`.
