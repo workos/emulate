@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.23.0](https://github.com/workos/emulate/compare/v0.22.0...v0.23.0) (2026-12-14)
+
+
+### Features
+
+* **hooks:** add delayMs to make a route slow ([#232](https://github.com/workos/emulate/issues/232)) ([24605f1](https://github.com/workos/emulate/commit/24605f1e0f1cfbffdd189119e0176dbcba4c505a))
+
+
+### Bug Fixes
+
+* **authorization:** stamp a role's updated_at when its permissions change ([#229](https://github.com/workos/emulate/issues/229)) ([dd32670](https://github.com/workos/emulate/commit/dd326702002bd14d9f7d32f50eec8b579ec57962))
+* **roles:** match environment role events to the event catalog ([#230](https://github.com/workos/emulate/issues/230)) ([94dbdd1](https://github.com/workos/emulate/commit/94dbdd1636350fbf3a2c975c940b69f841d8616a))
+
 ## [0.22.0](https://github.com/workos/emulate/compare/v0.21.0...v0.22.0) (2026-12-11)
 
 
