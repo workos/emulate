@@ -520,7 +520,7 @@ describe('Authorization environment role routes', () => {
     expect(role.id).toMatch(/^role_/);
     expect(role).toMatchObject({ name: 'Editor', description: 'A role' });
 
-    // PATCH emits through the roles collection's onUpdate hook, not the permissions helper
+    // PATCH also emits role.updated through the roles collection's onUpdate hook
     const patched = await req('/authorization/roles/editor', {
       method: 'PATCH',
       body: JSON.stringify({ name: 'Editor Two' }),
@@ -531,6 +531,70 @@ describe('Authorization environment role routes', () => {
     expect(afterPatch).toHaveLength(2);
     expect(Object.keys(afterPatch[1]!.data).sort()).toEqual(eventKeys);
     expect(afterPatch[1]!.data).toMatchObject({ object: 'role', slug: 'editor', permissions: ['posts:read'] });
+  });
+
+  it("stamps updated_at when an environment role's permissions change", async () => {
+    // Issue #227: replacing or attaching permissions left the role row alone, so the
+    // response and the role.updated payload kept the previous updated_at.
+    const stamped = '2020-01-01T00:00:00.000Z';
+    await req('/authorization/permissions', {
+      method: 'POST',
+      body: JSON.stringify({ slug: 'posts:read', name: 'Read posts' }),
+    });
+    await req('/authorization/permissions', {
+      method: 'POST',
+      body: JSON.stringify({ slug: 'posts:write', name: 'Write posts' }),
+    });
+    const created = await json(
+      await req('/authorization/roles', {
+        method: 'POST',
+        body: JSON.stringify({ slug: 'editor', name: 'Editor', description: 'A role' }),
+      }),
+    );
+    getWorkOSStore(store).roles.updateSilent(created.id, { updated_at: stamped });
+
+    const setRes = await req('/authorization/roles/editor/permissions', {
+      method: 'PUT',
+      body: JSON.stringify({ permissions: ['posts:read'] }),
+    });
+    expect(setRes.status).toBe(200);
+    const setBody = await json(setRes);
+    expect(setBody.permissions).toEqual(['posts:read']);
+    expect(Date.parse(setBody.updated_at)).toBeGreaterThan(Date.parse(stamped));
+
+    const role = await json(await req('/authorization/roles/editor'));
+    expect(role.updated_at).toBe(setBody.updated_at);
+
+    const updates = getWorkOSStore(store).events.findBy('event', 'role.updated');
+    expect(updates).toHaveLength(1);
+    expect(updates[0]!.data).toMatchObject({
+      slug: 'editor',
+      permissions: ['posts:read'],
+      updated_at: setBody.updated_at,
+    });
+
+    // The same set again changes nothing: updated_at stays and nothing is emitted.
+    const again = await json(
+      await req('/authorization/roles/editor/permissions', {
+        method: 'PUT',
+        body: JSON.stringify({ permissions: ['posts:read'] }),
+      }),
+    );
+    expect(again.updated_at).toBe(setBody.updated_at);
+    expect(getWorkOSStore(store).events.findBy('event', 'role.updated')).toHaveLength(1);
+
+    getWorkOSStore(store).roles.updateSilent(created.id, { updated_at: stamped });
+    const added = await json(
+      await req('/authorization/roles/editor/permissions', {
+        method: 'POST',
+        body: JSON.stringify({ slug: 'posts:write' }),
+      }),
+    );
+    expect([...(added.permissions as string[])].sort()).toEqual(['posts:read', 'posts:write']);
+    expect(Date.parse(added.updated_at)).toBeGreaterThan(Date.parse(stamped));
+    const afterAdd = getWorkOSStore(store).events.findBy('event', 'role.updated');
+    expect(afterAdd).toHaveLength(2);
+    expect(afterAdd[1]!.data).toMatchObject({ updated_at: added.updated_at });
   });
 
   it('emits role.deleted without permissions, as production does', async () => {
