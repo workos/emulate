@@ -329,6 +329,33 @@ describe('Connection routes', () => {
     expect(getWorkOSStore(store).connections.all()).toHaveLength(4);
   });
 
+  it('filters connections by state before it pages them', async () => {
+    seedFromConfig(store, 'http://localhost:0', {
+      organizations: [{ name: 'Active A' }, { name: 'Inactive' }, { name: 'Active B' }, { name: 'Validating' }],
+      connections: [
+        { name: 'Active A SSO', organization: 'Active A' },
+        { name: 'Inactive SSO', organization: 'Inactive', state: 'inactive' },
+        { name: 'Active B SSO', organization: 'Active B' },
+        { name: 'Validating SSO', organization: 'Validating', state: 'validating' },
+      ],
+    });
+    const names = async (query: string) =>
+      (await json(await req(`/connections?${query}`))).data.map((c: any) => c.name).sort();
+
+    expect(await names('state=active')).toEqual(['Active A SSO', 'Active B SSO']);
+    expect(await names('state=inactive')).toEqual(['Inactive SSO']);
+    expect(await names('state=validating')).toEqual(['Validating SSO']);
+
+    // A page of one active connection skips the others, and its cursor leads to the next active one.
+    const first = await json(await req('/connections?state=active&limit=1'));
+    expect(first.data).toHaveLength(1);
+    expect(first.data[0].state).toBe('active');
+    const next = await json(await req(`/connections?state=active&limit=1&after=${first.list_metadata.after}`));
+    expect(next.data).toHaveLength(1);
+    expect(next.data[0].state).toBe('active');
+    expect(next.data[0].id).not.toBe(first.data[0].id);
+  });
+
   it('gets a connection by id', async () => {
     const org = await createOrg('Conn Org');
     const created = await json(await create({ name: 'Get Me', organization_id: org.id, saml_options: SAML_OPTIONS }));
