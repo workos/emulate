@@ -291,6 +291,7 @@ export function connectionRoutes(ctx: RouteContext): void {
     const orgFilter = url.searchParams.get('organization_id') ?? undefined;
     const typeFilter = url.searchParams.get('connection_type') ?? undefined;
     const domainFilter = url.searchParams.get('domain') ?? undefined;
+    const stateFilter = url.searchParams.get('state') ?? undefined;
 
     const result = ws.connections.list({
       ...params,
@@ -300,6 +301,7 @@ export function connectionRoutes(ctx: RouteContext): void {
         if (orgFilter && conn.organization_id !== orgFilter) return false;
         if (typeFilter && conn.connection_type !== typeFilter) return false;
         if (domainFilter && !conn.domains.some((d) => d.domain === domainFilter)) return false;
+        if (stateFilter && conn.state !== stateFilter) return false;
         return true;
       },
     });
