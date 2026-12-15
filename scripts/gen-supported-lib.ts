@@ -206,7 +206,12 @@ export const FEATURES: FeatureDef[] = [
   },
   {
     name: 'AuthKit Configuration',
-    tags: ['user-management.redirect-uris', 'user-management.cors-origins', 'user-management.authkit-oauth-resources'],
+    tags: [
+      'user-management.redirect-uris',
+      'user-management.cors-origins',
+      'user-management.logout-uris',
+      'user-management.authkit-oauth-resources',
+    ],
     seedKeys: ['resourceIndicators'],
   },
   {
@@ -234,6 +239,14 @@ export const FEATURES: FeatureDef[] = [
   {
     name: 'Platform Teams',
     tags: ['platform.teams'],
+  },
+  {
+    name: 'Protected Resources',
+    tags: ['protected-resources'],
+  },
+  {
+    name: 'Issuer Trusts',
+    tags: ['organizations.issuer-trusts'],
   },
 ];
 
