@@ -1801,6 +1801,7 @@ describe('Auth routes', () => {
       user_id: user.id,
       email: user.email,
       code: '123456',
+      invitation_token: null,
       attempts: 0,
       verified_at: null,
       expires_at: new Date(Date.now() - 60_000).toISOString(),
@@ -3630,6 +3631,283 @@ describe('Auth routes', () => {
     expect(selected.status).toBe(200);
     expect((await json(selected)).organization_id).toBe(beta.id);
     expect((await readInvitation(invitation.token)).state).toBe('accepted');
+  });
+
+  // --- invitation_token on magic auth creation ---
+
+  const createMagicAuth = (email: string, invitationToken?: unknown) =>
+    req('/user_management/magic_auth', {
+      method: 'POST',
+      body: JSON.stringify({ email, invitation_token: invitationToken }),
+    });
+
+  const redeemMagicAuth = (email: string, code: string, invitationToken?: string) =>
+    app.request('/user_management/authenticate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'urn:workos:oauth:grant-type:magic-auth:code',
+        code,
+        email,
+        invitation_token: invitationToken,
+      }),
+    });
+
+  const usersWithEmail = async (email: string) =>
+    (await json(await req(`/user_management/users?email=${encodeURIComponent(email)}`))).data;
+
+  const INVITATION_INVALID = {
+    error: 'invitation_invalid',
+    error_description: 'The invitation is invalid, expired, or has already been accepted',
+  };
+
+  it('joins the invitation organization when a code created with the token is redeemed without one', async () => {
+    const org = createOrg('Create Token Corp');
+    const invitation = await invite('create-token@test.com', org.id, 'admin');
+
+    const created = await createMagicAuth('create-token@test.com', invitation.token);
+    expect(created.status).toBe(201);
+    const { code } = await json(created);
+
+    // Creating the code proves nothing about the mailbox, so nothing is accepted yet.
+    expect((await readInvitation(invitation.token)).state).toBe('pending');
+
+    const res = await redeemMagicAuth('create-token@test.com', code);
+    expect(res.status).toBe(200);
+    const body = await json(res);
+    expect(body.organization_id).toBe(org.id);
+    expect(decodeJwt(body.access_token).org_id).toBe(org.id);
+
+    expect((await readInvitation(invitation.token)).state).toBe('accepted');
+    const memberships = await membershipsIn(org.id);
+    expect(memberships).toHaveLength(1);
+    expect(memberships[0].status).toBe('active');
+    expect(memberships[0].role).toEqual({ slug: 'admin' });
+    expect(memberships[0].user_id).toBe(body.user.id);
+  });
+
+  it('accepts an organization-less invitation for an address the code creates', async () => {
+    const invitation = await invite('create-orgless@test.com', null);
+
+    const { code } = await json(await createMagicAuth('create-orgless@test.com', invitation.token));
+    const res = await redeemMagicAuth('create-orgless@test.com', code);
+
+    expect(res.status).toBe(200);
+    const body = await json(res);
+    expect(body.organization_id).toBeNull();
+    const accepted = await readInvitation(invitation.token);
+    expect(accepted.state).toBe('accepted');
+    expect(accepted.accepted_user_id).toBe(body.user.id);
+  });
+
+  it('matches the invited address regardless of letter case', async () => {
+    const org = createOrg('Case Corp');
+    const invitation = await invite('Case-Token@test.com', org.id);
+
+    const created = await createMagicAuth('case-token@test.com', invitation.token);
+    expect(created.status).toBe(201);
+    const res = await redeemMagicAuth('case-token@test.com', (await json(created)).code);
+
+    expect(res.status).toBe(200);
+    expect((await json(res)).organization_id).toBe(org.id);
+  });
+
+  it('keeps the token for a second code and retires the first', async () => {
+    const org = createOrg('Second Code Corp');
+    const invitation = await invite('second-code@test.com', org.id);
+
+    // Known codes, since two random six-digit codes can coincide.
+    const ws = getWorkOSStore(store);
+    const first = await json(await createMagicAuth('second-code@test.com', invitation.token));
+    ws.magicAuths.update(first.id, { code: '111111' });
+    const second = await json(await createMagicAuth('second-code@test.com', invitation.token));
+    ws.magicAuths.update(second.id, { code: '222222' });
+
+    const stale = await redeemMagicAuth('second-code@test.com', '111111');
+    expect(stale.status).toBe(400);
+    expect((await json(stale)).code).toBe('invalid_one_time_code');
+    expect((await readInvitation(invitation.token)).state).toBe('pending');
+
+    const res = await redeemMagicAuth('second-code@test.com', '222222');
+    expect(res.status).toBe(200);
+    expect((await json(res)).organization_id).toBe(org.id);
+    expect((await readInvitation(invitation.token)).state).toBe('accepted');
+  });
+
+  it('carries no invitation on a code issued without a token', async () => {
+    const org = createOrg('Dropped Token Corp');
+    const invitation = await invite('dropped-token@test.com', org.id);
+
+    await createMagicAuth('dropped-token@test.com', invitation.token);
+    const later = await json(await createMagicAuth('dropped-token@test.com'));
+
+    const res = await redeemMagicAuth('dropped-token@test.com', later.code);
+    expect(res.status).toBe(200);
+    expect((await json(res)).organization_id).toBeNull();
+    expect((await readInvitation(invitation.token)).state).toBe('pending');
+  });
+
+  it('refuses an empty, unknown, revoked or accepted token on create', async () => {
+    const org = createOrg('Refused Corp');
+    const revoked = await invite('refused-revoked@test.com', org.id);
+    await req(`/user_management/invitations/${revoked.id}/revoke`, { method: 'POST' });
+    const accepted = await invite('refused-accepted@test.com', org.id);
+    expect((await signInWithMagicAuth('refused-accepted@test.com', accepted.token)).status).toBe(200);
+
+    const cases: Array<[string, string, string]> = [
+      ['empty', 'refused-empty@test.com', ''],
+      ['unknown', 'refused-unknown@test.com', 'inv_not_a_real_token'],
+      ['revoked', 'refused-revoked@test.com', revoked.token],
+      ['accepted', 'refused-accepted@test.com', accepted.token],
+    ];
+    for (const [label, email, token] of cases) {
+      const res = await createMagicAuth(email, token);
+      expect([label, res.status, await json(res)]).toEqual([label, 400, INVITATION_INVALID]);
+    }
+    expect(await usersWithEmail('refused-empty@test.com')).toEqual([]);
+    expect(await usersWithEmail('refused-unknown@test.com')).toEqual([]);
+  });
+
+  it('refuses an expired token on create', async () => {
+    const org = createOrg('Expired Corp');
+    const invitation = await invite('refused-expired@test.com', org.id);
+    setSystemTime(new Date(Date.now() + 8 * 24 * 60 * 60 * 1000));
+
+    const res = await createMagicAuth('refused-expired@test.com', invitation.token);
+    expect([res.status, await json(res)]).toEqual([400, INVITATION_INVALID]);
+  });
+
+  it('leaves an earlier code redeemable when a later create is refused for its token', async () => {
+    await createUser('earlier-code@test.com');
+    const { code } = await json(await createMagicAuth('earlier-code@test.com'));
+
+    const refused = await createMagicAuth('earlier-code@test.com', 'inv_not_a_real_token');
+    expect(refused.status).toBe(400);
+    expect(await json(refused)).toEqual(INVITATION_INVALID);
+
+    expect((await redeemMagicAuth('earlier-code@test.com', code)).status).toBe(200);
+  });
+
+  it('refuses a token issued for another address without creating a user', async () => {
+    const org = createOrg('Other Address Corp');
+    const invitation = await invite('invitee@test.com', org.id);
+
+    const res = await createMagicAuth('someone-else@test.com', invitation.token);
+
+    expect(res.status).toBe(400);
+    expect(await json(res)).toEqual({
+      error: 'invitation_cannot_be_used_for_email',
+      error_description: 'The invitation was issued for a different email address',
+    });
+    expect(await usersWithEmail('someone-else@test.com')).toEqual([]);
+    expect((await readInvitation(invitation.token)).state).toBe('pending');
+  });
+
+  it('rejects an invitation_token that is not a string', async () => {
+    const res = await createMagicAuth('not-a-string@test.com', 123);
+
+    expect(res.status).toBe(400);
+    expect((await json(res)).code).toBe('invalid_request');
+    expect(await usersWithEmail('not-a-string@test.com')).toEqual([]);
+  });
+
+  it('treats a null invitation_token as none', async () => {
+    const res = await createMagicAuth('null-token@test.com', null);
+    expect(res.status).toBe(201);
+  });
+
+  it('fails the redemption and keeps the code when the invitation is revoked after create', async () => {
+    const org = createOrg('Revoked Later Corp');
+    const invitation = await invite('revoked-later@test.com', org.id);
+    const { code } = await json(await createMagicAuth('revoked-later@test.com', invitation.token));
+    await req(`/user_management/invitations/${invitation.id}/revoke`, { method: 'POST' });
+
+    const failed = await redeemMagicAuth('revoked-later@test.com', code);
+    expect(failed.status).toBe(400);
+    expect(await json(failed)).toEqual({
+      code: 'invitation_invalid',
+      message: 'The invitation is invalid, expired, or has already been accepted',
+    });
+
+    // The code was not spent: a token of the request's own still signs in with it.
+    const otherOrg = createOrg('Replacement Corp');
+    const replacement = await invite('revoked-later@test.com', otherOrg.id);
+    const res = await redeemMagicAuth('revoked-later@test.com', code, replacement.token);
+    expect(res.status).toBe(200);
+    expect((await json(res)).organization_id).toBe(otherOrg.id);
+  });
+
+  it('reports a wrong code as a wrong code when the stored invitation is revoked', async () => {
+    const org = createOrg('Wrong Code Corp');
+    const invitation = await invite('wrong-code@test.com', org.id);
+    const { code } = await json(await createMagicAuth('wrong-code@test.com', invitation.token));
+    await req(`/user_management/invitations/${invitation.id}/revoke`, { method: 'POST' });
+
+    const wrong = await redeemMagicAuth('wrong-code@test.com', code === '000000' ? '111111' : '000000');
+    expect(wrong.status).toBe(400);
+    expect((await json(wrong)).code).toBe('invalid_one_time_code');
+  });
+
+  it('prefers the token on the authenticate request over the one stored on the code', async () => {
+    const stored = createOrg('Stored Corp');
+    const requested = createOrg('Requested Corp');
+    const storedInvitation = await invite('which-token@test.com', stored.id);
+    const requestedInvitation = await invite('which-token@test.com', requested.id);
+    const { code } = await json(await createMagicAuth('which-token@test.com', storedInvitation.token));
+
+    const res = await redeemMagicAuth('which-token@test.com', code, requestedInvitation.token);
+
+    expect(res.status).toBe(200);
+    expect((await json(res)).organization_id).toBe(requested.id);
+    expect((await readInvitation(storedInvitation.token)).state).toBe('pending');
+    expect((await readInvitation(requestedInvitation.token)).state).toBe('accepted');
+  });
+
+  it('defers a stored organization-less invitation until organization selection completes', async () => {
+    const invitation = await invite('create-select@test.com', null);
+    const user = await createUser('create-select@test.com');
+    joinOrg(user.id, 'Select Alpha');
+    const beta = joinOrg(user.id, 'Select Beta');
+
+    const { code } = await json(await createMagicAuth('create-select@test.com', invitation.token));
+    const res = await redeemMagicAuth('create-select@test.com', code);
+    expect(res.status).toBe(403);
+    const body = await json(res);
+    expect(body.code).toBe('organization_selection_required');
+    expect((await readInvitation(invitation.token)).state).toBe('pending');
+
+    const selected = await app.request('/user_management/authenticate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_auth',
+        grant_type: 'urn:workos:oauth:grant-type:organization-selection',
+        pending_authentication_token: body.pending_authentication_token,
+        organization_id: beta.id,
+      }),
+    });
+    expect(selected.status).toBe(200);
+    expect((await readInvitation(invitation.token)).state).toBe('accepted');
+  });
+
+  it('never exposes the stored token in the response, the GET by id or the created event', async () => {
+    const org = createOrg('Hidden Token Corp');
+    const invitation = await invite('hidden-token@test.com', org.id);
+
+    const created = await createMagicAuth('hidden-token@test.com', invitation.token);
+    const body = await json(created);
+    const fetched = await json(await req(`/user_management/magic_auth/${body.id}`));
+    const event = getWorkOSStore(store)
+      .events.all()
+      .find((e) => e.event === 'magic_auth.created');
+
+    const expectedKeys = ['code', 'created_at', 'email', 'expires_at', 'id', 'object', 'updated_at', 'user_id'];
+    expect(Object.keys(body).sort()).toEqual(expectedKeys);
+    expect(Object.keys(fetched).sort()).toEqual(expectedKeys);
+    expect(Object.keys(event!.data).sort()).toEqual(expectedKeys);
   });
 
   // --- MFA TOTP grant tests ---
