@@ -6,6 +6,8 @@ export const STORE_KEYS = {
   jwtTemplate: 'jwt_template',
   /** The seed's `sessionSettings`: production's Sessions tab, which has no API of its own. */
   sessionSettings: 'session_settings',
+  /** The seed's `multipleRoles`: the dashboard's "Multiple roles" environment setting. */
+  multipleRoles: 'multiple_roles',
   interactiveAuth: 'interactiveAuth',
   /** Set alongside interactiveAuth when the AuthKit login page should also ask for a password. */
   interactivePassword: 'interactivePassword',
