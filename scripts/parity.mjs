@@ -209,6 +209,12 @@ function normalize(value) {
 function compare(left, right) {
   const lines = [];
   const walk = (a, b, path) => {
+    // An array on one side only is a difference. Without this check the object branch finds no
+    // keys in `[]` and `{}` and reports nothing.
+    if (Array.isArray(a) !== Array.isArray(b)) {
+      lines.push(`${path}: ${JSON.stringify(a)} | ${JSON.stringify(b)}`);
+      return;
+    }
     if (Array.isArray(a) && Array.isArray(b)) {
       if (a.length !== b.length) lines.push(`${path}: ${a.length} items | ${b.length} items`);
       for (let i = 0; i < Math.min(a.length, b.length); i++) walk(a[i], b[i], `${path}[${i}]`);
