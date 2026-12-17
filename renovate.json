@@ -1,9 +1,10 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["github>workos/renovate-config:public"],
+  "gitIgnoredAuthors": ["255426317+workos-sdk-automation[bot]@users.noreply.github.com"],
   "packageRules": [
     {
-      "description": "A spec bump is a parity event, not a dependency chore: keep it out of the grouped minor/patch PR, open it as soon as it exists, and merge it automatically when CI passes. CI's codegen check fails a bump that needs catalog or conformance changes, so that PR waits until a person pushes them.",
+      "description": "A spec bump is a parity event, not a dependency chore: keep it out of the grouped minor/patch PR, open it as soon as it exists, and merge it automatically when CI passes. The regenerate-spec workflow adds the regenerated catalogs to that PR as the author in gitIgnoredAuthors. A bump that causes a new conformance finding fails CI, so that PR waits until a person pushes a fix.",
       "matchPackageNames": ["@workos/openapi-spec"],
       "groupName": "openapi-spec",
       "groupSlug": "openapi-spec",
