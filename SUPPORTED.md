@@ -84,4 +84,6 @@ against the documented list, and status codes against the documented set. A find
 known gaps; it only shrinks on purpose.
 
 A spec bump arrives as its own Renovate PR, and CI's codegen check makes that PR carry every
-catalog and conformance change the new spec implies.
+catalog and conformance change the new spec implies. The `regenerate-spec` workflow adds the
+regenerated catalogs and this table to that PR. A bump that causes a new conformance finding fails
+the tests, and that PR waits for a person.
