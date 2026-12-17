@@ -33,6 +33,15 @@ export interface WorkOSOrganization extends Entity {
    * organization shape has no such field, so it is never serialized onto the API object.
    */
   entitlements: string[];
+  /**
+   * The organization's authentication policy allows SSO only, so hosted AuthKit sends whoever the
+   * policy governs to its connection. Seed-only state, like the domain policy below: production
+   * sets both in the Dashboard and the spec's organization shape has neither, so they are never
+   * serialized. Absent means other methods are allowed.
+   */
+  require_sso?: boolean;
+  /** The verified domains, lowercased, the organization's domain policy covers. */
+  domain_policy?: string[];
 }
 
 export interface WorkOSOrganizationDomain extends Entity {
@@ -332,6 +341,11 @@ export interface WorkOSConnection extends Entity {
   name: string;
   state: 'active' | 'inactive' | 'validating';
   domains: WorkOSConnectionDomain[];
+  /**
+   * The legacy identifier `connection.activated` and `connection.deactivated` payloads carry.
+   * The REST Connection object does not expose it, so `formatConnection` leaves it out.
+   */
+  external_key: string;
 }
 
 export interface WorkOSSSOProfile extends Entity {
@@ -508,8 +522,8 @@ export interface WorkOSAuthenticationChallenge extends Entity, OneTimeCodeState 
   factor_id: string;
   expires_at: string;
   /**
-   * The code the challenge accepts. Production derives a TOTP code from the factor's secret;
-   * the emulator mints one at challenge time instead, so a test reads it off the store.
+   * A code the challenge accepts besides the TOTP code derived from the factor's secret, which
+   * production alone accepts: minted at challenge time, so a test can read it off the store.
    */
   code: string;
 }
@@ -630,6 +644,18 @@ export interface WorkOSAuditLogAction extends Entity {
   name: string;
   description: string | null;
   condition: string | null;
+}
+
+/**
+ * One version of an action's schema, as `POST /audit_logs/actions/:actionName/schemas` stores
+ * it. Every create adds the next version. Kept in store data per action, not a collection: the
+ * spec's `AuditLogSchemaJson` has no `id`, so `id` is internal and only serves as a list cursor.
+ */
+export interface WorkOSAuditLogSchema extends Entity {
+  version: number;
+  actor?: Record<string, unknown>;
+  targets: Record<string, unknown>[];
+  metadata?: Record<string, unknown>;
 }
 
 /** The `actor` of an ingested event, as `AuditLogEventActorDto` takes it. */

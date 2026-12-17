@@ -12,6 +12,7 @@ import {
 import { AGENT_SESSION_SETTING_LIMITS } from './agent-sessions.js';
 import { normalizeEmail, type NormalizedEmail } from './helpers.js';
 import { isValidResourceUri, resourceUrisEqual } from './authkit-oauth.js';
+import { normalizeDomain } from './domain-helpers.js';
 
 /**
  * A seed is the one creation path that does not go through a route, so it is held to what the
@@ -210,6 +211,38 @@ export function validateSeedConfig(config: WorkOSSeedConfig): ConfigValidationRe
             message: 'entitlements must be an array of strings if provided',
             value: org.entitlements,
           });
+        }
+        if (org.require_sso !== undefined && typeof org.require_sso !== 'boolean') {
+          errors.push({
+            path: `organizations[${index}].require_sso`,
+            message: 'require_sso must be a boolean if provided',
+            value: org.require_sso,
+          });
+        }
+        if (org.domain_policy !== undefined) {
+          if (!Array.isArray(org.domain_policy) || org.domain_policy.some((d) => typeof d !== 'string')) {
+            errors.push({
+              path: `organizations[${index}].domain_policy`,
+              message: 'domain_policy must be an array of strings if provided',
+              value: org.domain_policy,
+            });
+          } else {
+            // Production's domain policy draws from the organization's verified domains.
+            const verified = new Set(
+              (Array.isArray(org.domains) ? org.domains : [])
+                .filter((d) => d?.state === 'verified' && typeof d.domain === 'string')
+                .map((d) => normalizeDomain(d.domain)),
+            );
+            org.domain_policy.forEach((domain, pIndex) => {
+              if (!verified.has(normalizeDomain(domain))) {
+                errors.push({
+                  path: `organizations[${index}].domain_policy[${pIndex}]`,
+                  message: 'domain_policy entries must be verified domains of the organization',
+                  value: domain,
+                });
+              }
+            });
+          }
         }
         if (org.domains) {
           if (!Array.isArray(org.domains)) {
@@ -435,6 +468,25 @@ export function validateSeedConfig(config: WorkOSSeedConfig): ConfigValidationRe
         seenOrgNames.add(org.name);
       });
 
+      // Production allows a domain in one organization's domain policy per environment; with two,
+      // which organization governs a sign-in would depend on seed order.
+      const seenPolicyDomains = new Set<string>();
+      config.organizations.forEach((org, index) => {
+        if (!Array.isArray(org.domain_policy)) return;
+        org.domain_policy.forEach((domain, pIndex) => {
+          if (typeof domain !== 'string') return;
+          const key = normalizeDomain(domain);
+          if (seenPolicyDomains.has(key)) {
+            errors.push({
+              path: `organizations[${index}].domain_policy[${pIndex}]`,
+              message: 'a domain can be in the domain_policy of only one organization',
+              value: domain,
+            });
+          }
+          seenPolicyDomains.add(key);
+        });
+      });
+
       // A pinned organization id is the primary key in the store; two orgs sharing one
       // would silently overwrite each other on insert.
       const seenOrgIds = new Set<string>();
@@ -525,6 +577,13 @@ export function validateSeedConfig(config: WorkOSSeedConfig): ConfigValidationRe
           });
           return;
         }
+        if (dir.id !== undefined && (typeof dir.id !== 'string' || !PINNED_ID_PATTERN.test(dir.id))) {
+          errors.push({
+            path: `directories[${index}].id`,
+            message: 'id must be a non-empty, URL-safe string (letters, digits, "_" or "-") if provided',
+            value: dir.id,
+          });
+        }
         if (!dir.name || typeof dir.name !== 'string') {
           errors.push({
             path: `directories[${index}].name`,
@@ -589,6 +648,17 @@ export function validateSeedConfig(config: WorkOSSeedConfig): ConfigValidationRe
               });
               return;
             }
+            if (
+              typeof entry === 'object' &&
+              entry.id !== undefined &&
+              (typeof entry.id !== 'string' || !PINNED_ID_PATTERN.test(entry.id))
+            ) {
+              errors.push({
+                path: `directories[${index}].groups[${groupIndex}].id`,
+                message: 'id must be a non-empty, URL-safe string (letters, digits, "_" or "-") if provided',
+                value: entry.id,
+              });
+            }
             if (typeof groupName !== 'string' || !groupName) {
               errors.push({
                 path: `directories[${index}].groups[${groupIndex}].name`,
@@ -632,6 +702,13 @@ export function validateSeedConfig(config: WorkOSSeedConfig): ConfigValidationRe
               value: user,
             });
             return;
+          }
+          if (user.id !== undefined && (typeof user.id !== 'string' || !PINNED_ID_PATTERN.test(user.id))) {
+            errors.push({
+              path: `directories[${index}].users[${userIndex}].id`,
+              message: 'id must be a non-empty, URL-safe string (letters, digits, "_" or "-") if provided',
+              value: user.id,
+            });
           }
           const email = seedEmail(user.email);
           if (!email.ok) {
@@ -686,7 +763,7 @@ export function validateSeedConfig(config: WorkOSSeedConfig): ConfigValidationRe
             });
             return;
           }
-          // A user's group names are resolved to generated ids at seed time, so an unknown
+          // A user's group names are resolved to group ids at seed time, so an unknown
           // name would throw there. Reject it here, where the error names the config path.
           user.groups?.forEach((groupName, gIndex) => {
             if (typeof groupName !== 'string') {
@@ -706,6 +783,54 @@ export function validateSeedConfig(config: WorkOSSeedConfig): ConfigValidationRe
             }
           });
         });
+      });
+
+      // A pinned id is the primary key in the store, so a duplicate would silently overwrite the
+      // earlier record on insert. Groups and users of every directory share one store collection
+      // each, so their pinned ids must be unique across directories, not just within one.
+      const seenDirectoryIds = new Set<string>();
+      const seenGroupIds = new Set<string>();
+      const seenDirectoryUserIds = new Set<string>();
+      config.directories.forEach((dir, index) => {
+        if (dir === null || typeof dir !== 'object') return;
+        if (typeof dir.id === 'string' && dir.id.length > 0) {
+          if (seenDirectoryIds.has(dir.id)) {
+            errors.push({
+              path: `directories[${index}].id`,
+              message: 'id must be unique across directories',
+              value: dir.id,
+            });
+          }
+          seenDirectoryIds.add(dir.id);
+        }
+        if (Array.isArray(dir.groups)) {
+          dir.groups.forEach((entry, groupIndex) => {
+            if (entry === null || typeof entry !== 'object') return;
+            if (typeof entry.id !== 'string' || entry.id.length === 0) return;
+            if (seenGroupIds.has(entry.id)) {
+              errors.push({
+                path: `directories[${index}].groups[${groupIndex}].id`,
+                message: 'id must be unique across the groups of all directories',
+                value: entry.id,
+              });
+            }
+            seenGroupIds.add(entry.id);
+          });
+        }
+        if (Array.isArray(dir.users)) {
+          dir.users.forEach((user, userIndex) => {
+            if (user === null || typeof user !== 'object') return;
+            if (typeof user.id !== 'string' || user.id.length === 0) return;
+            if (seenDirectoryUserIds.has(user.id)) {
+              errors.push({
+                path: `directories[${index}].users[${userIndex}].id`,
+                message: 'id must be unique across the users of all directories',
+                value: user.id,
+              });
+            }
+            seenDirectoryUserIds.add(user.id);
+          });
+        }
       });
     }
   }

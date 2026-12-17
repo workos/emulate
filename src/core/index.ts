@@ -25,6 +25,7 @@ export {
   OauthApiError,
   EntityNotFoundError,
   NestNotFoundError,
+  NestValidationError,
   PlainApiError,
   createApiErrorHandler,
   requestIdMiddleware,
@@ -38,6 +39,15 @@ export {
   parseJsonBody,
   parseOAuthBody,
 } from './middleware/error-handler.js';
+export {
+  strictQueryMiddleware,
+  queryPropertyName,
+  unknownQueryProperties,
+  listParameterViolations,
+  type ListParameterViolation,
+  type StrictQueryRule,
+  type StrictQueryPipe,
+} from './middleware/strict-query.js';
 export {
   authMiddleware,
   isApiKeyEntryExpired,
@@ -58,4 +68,5 @@ export {
   removeErrorHook,
   getErrorHooks,
   setErrorHooks,
+  cancelPendingDelays,
 } from './error-hooks.js';

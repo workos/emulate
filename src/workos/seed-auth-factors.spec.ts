@@ -59,7 +59,13 @@ describe('Seeding TOTP authentication factors', () => {
     const passwordRes = await fetch(`${emulator.url}/user_management/authenticate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'password', email: 'mfa@acme.com', password: 'test123' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: emulator.apiKey,
+        grant_type: 'password',
+        email: 'mfa@acme.com',
+        password: 'test123',
+      }),
     });
     expect(passwordRes.status).toBe(403);
     const challengeBody = (await passwordRes.json()) as any;
@@ -73,6 +79,8 @@ describe('Seeding TOTP authentication factors', () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: emulator.apiKey,
         grant_type: 'urn:workos:oauth:grant-type:mfa-totp',
         code: challengeCode,
         pending_authentication_token: challengeBody.pending_authentication_token,

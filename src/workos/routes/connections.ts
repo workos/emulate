@@ -10,6 +10,7 @@ import { getWorkOSStore } from '../store.js';
 import {
   formatConnection,
   formatListResponse,
+  newConnectionExternalKey,
   isListedConnectionType,
   organizationSsoConnections,
 } from '../helpers.js';
@@ -278,6 +279,7 @@ export function connectionRoutes(ctx: RouteContext): void {
       name: (body.name as string | undefined) ?? org.name,
       state: 'validating',
       domains: [],
+      external_key: newConnectionExternalKey(),
     });
 
     return c.json(formatConnection(conn), 201);
@@ -289,6 +291,7 @@ export function connectionRoutes(ctx: RouteContext): void {
     const orgFilter = url.searchParams.get('organization_id') ?? undefined;
     const typeFilter = url.searchParams.get('connection_type') ?? undefined;
     const domainFilter = url.searchParams.get('domain') ?? undefined;
+    const stateFilter = url.searchParams.get('state') ?? undefined;
 
     const result = ws.connections.list({
       ...params,
@@ -298,6 +301,7 @@ export function connectionRoutes(ctx: RouteContext): void {
         if (orgFilter && conn.organization_id !== orgFilter) return false;
         if (typeFilter && conn.connection_type !== typeFilter) return false;
         if (domainFilter && !conn.domains.some((d) => d.domain === domainFilter)) return false;
+        if (stateFilter && conn.state !== stateFilter) return false;
         return true;
       },
     });

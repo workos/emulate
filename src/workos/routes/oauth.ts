@@ -693,6 +693,9 @@ export function oauthRoutes(ctx: RouteContext): void {
         access_token: jwt.sign(
           {
             sub: application.client_id,
+            // Production stamps the application's client ID here too, equal to `sub`; in a
+            // user token `sub` is the user, so this is how a consumer tells an M2M token apart.
+            client_id: application.client_id,
             aud: application.audience ?? application.client_id,
             jti: generateUlid(),
             org_id: application.organization_id ?? undefined,

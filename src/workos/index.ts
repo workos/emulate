@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import type { ServicePlugin, Store, RouteContext, ApiKeyMap } from '../core/index.js';
-import { generateId } from '../core/index.js';
+import { generateId, strictQueryMiddleware } from '../core/index.js';
+import { strictQueryRules } from './strict-query-operations.js';
 import { syncOrganizationResource } from './organization-resource.js';
-import { insertOrganizationDomain } from './domain-helpers.js';
+import { insertOrganizationDomain, normalizeDomain } from './domain-helpers.js';
 import { getWorkOSStore } from './store.js';
 import { organizationRoutes } from './routes/organizations.js';
 import { itContactRoutes } from './routes/it-contacts.js';
@@ -69,11 +70,14 @@ import {
   formatMembershipEvent,
   formatGroup,
   formatConnection,
+  formatConnectionEvent,
+  newConnectionExternalKey,
   countsTowardConnectionLimit,
   organizationSsoConnections,
   formatSession,
   formatInvitation,
   formatRole,
+  formatEnvironmentRoleEvent,
   formatPermission,
   formatDirectoryActivatedEvent,
   formatDirectoryDeletedEvent,
@@ -131,6 +135,18 @@ export interface WorkOSSeedOrganization {
   allow_profiles_outside_organization?: boolean;
   /** Entitlement slugs minted into the `entitlements` claim of org-scoped access tokens. */
   entitlements?: string[];
+  /**
+   * The organization's authentication policy allows SSO only: hosted AuthKit sends the people the
+   * policy governs to the organization's SSO connection. Defaults to false, which keeps the
+   * hosted sign-in.
+   */
+  require_sso?: boolean;
+  /**
+   * The organization's domain policy: which of its verified `domains` it covers. Its settings
+   * then apply to every address on those domains, member or not. A domain can be in one
+   * organization's policy only.
+   */
+  domain_policy?: string[];
   memberships?: Array<{
     /**
      * Pinned membership id (e.g. `om_01ABC…`). Generated if omitted. Pin it when a backend
@@ -210,6 +226,12 @@ export interface WorkOSSeedUser {
 }
 
 export interface WorkOSSeedDirectory {
+  /**
+   * Pinned directory id (e.g. `directory_01ABC…`). Generated if omitted. Pin it to match what
+   * your real WorkOS environment emits, so a backend that stores directory ids (from the API or
+   * from `dsync.*` webhooks) still resolves them after an emulator restart.
+   */
+  id?: string;
   name: string;
   /** Organization name, the same lookup key `connections` uses. */
   organization: string;
@@ -221,10 +243,13 @@ export interface WorkOSSeedDirectory {
   /**
    * Directory groups. A bare string declares a group with no role mapping; the object form
    * maps the group to an organization role, the way a directory's role assignments do in
-   * the dashboard.
+   * the dashboard. Only the object form can pin the group's `id` (e.g. `directory_group_01ABC…`);
+   * a bare string's id is generated.
    */
-  groups?: Array<string | { name: string; role?: string }>;
+  groups?: Array<string | { id?: string; name: string; role?: string }>;
   users?: Array<{
+    /** Pinned directory user id (e.g. `directory_user_01ABC…`). Generated if omitted. */
+    id?: string;
     email: string;
     first_name?: string;
     last_name?: string;
@@ -676,6 +701,8 @@ export function seedFromConfig(store: Store, _baseUrl: string, config: WorkOSSee
         stripe_customer_id: null,
         allow_profiles_outside_organization: orgConfig.allow_profiles_outside_organization ?? false,
         entitlements: orgConfig.entitlements ?? [],
+        ...(orgConfig.require_sso !== undefined && { require_sso: orgConfig.require_sso }),
+        ...(orgConfig.domain_policy && { domain_policy: orgConfig.domain_policy.map(normalizeDomain) }),
       });
 
       syncOrganizationResource(ws, org);
@@ -792,6 +819,7 @@ export function seedFromConfig(store: Store, _baseUrl: string, config: WorkOSSee
         name: connConfig.name,
         state: connConfig.state ?? 'active',
         domains,
+        external_key: newConnectionExternalKey(),
       });
 
       if (connConfig.profiles) {
@@ -835,6 +863,7 @@ export function seedFromConfig(store: Store, _baseUrl: string, config: WorkOSSee
 
       const directory = ws.directories.insert({
         object: 'directory',
+        id: dirConfig.id,
         organization_id: org.id,
         name: dirConfig.name,
         domain: dirConfig.domain ?? null,
@@ -846,7 +875,8 @@ export function seedFromConfig(store: Store, _baseUrl: string, config: WorkOSSee
       });
 
       // Groups are inserted first: a seeded user embeds the groups it belongs to, and the
-      // embedded copy carries the generated id, so the group must exist to be joined.
+      // embedded copy carries the group's id, pinned or generated, so the group must exist to be
+      // joined.
       const groupsByName = new Map<string, WorkOSDirectoryGroup>();
       // Declaration order is the mapping's priority order — see roleForGroups below.
       const roleByGroupName = new Map<string, string>();
@@ -854,12 +884,14 @@ export function seedFromConfig(store: Store, _baseUrl: string, config: WorkOSSee
       for (const entry of dirConfig.groups ?? []) {
         const groupName = typeof entry === 'string' ? entry : entry.name;
         const mappedRole = typeof entry === 'string' ? undefined : entry.role;
+        const pinnedId = typeof entry === 'string' ? undefined : entry.id;
         declaredGroups.push(groupName);
         if (mappedRole) roleByGroupName.set(groupName, mappedRole);
         groupsByName.set(
           groupName,
           ws.directoryGroups.insert({
             object: 'directory_group',
+            id: pinnedId,
             directory_id: directory.id,
             organization_id: org.id,
             idp_id: `idp_${generateId('dir_grp')}`,
@@ -893,6 +925,7 @@ export function seedFromConfig(store: Store, _baseUrl: string, config: WorkOSSee
 
         ws.directoryUsers.insert({
           object: 'directory_user',
+          id: u.id,
           directory_id: directory.id,
           organization_id: org.id,
           idp_id: u.idp_id ?? `idp_${generateId('dir_usr')}`,
@@ -1219,6 +1252,9 @@ export function seedFromConfig(store: Store, _baseUrl: string, config: WorkOSSee
 export const workosPlugin: ServicePlugin = {
   name: 'workos',
   register(ctx: RouteContext): void {
+    // Ahead of every route, and behind the authentication the server has already installed.
+    ctx.app.use('*', strictQueryMiddleware(strictQueryRules()));
+
     organizationRoutes(ctx);
     itContactRoutes(ctx);
     organizationDomainRoutes(ctx);
@@ -1350,14 +1386,14 @@ export const workosPlugin: ServicePlugin = {
     ws.connections.setHooks({
       // The spec has no connection.created/updated — only activation state transitions
       onInsert: (c) => {
-        if (c.state === 'active') eventBus.emit({ event: EVENTS.connectionActivated, data: formatConnection(c) });
+        if (c.state === 'active') eventBus.emit({ event: EVENTS.connectionActivated, data: formatConnectionEvent(c) });
       },
       onUpdate: (c, prev) => {
         if (c.state === prev.state) return;
         if (c.state === 'active') {
-          eventBus.emit({ event: EVENTS.connectionActivated, data: formatConnection(c) });
+          eventBus.emit({ event: EVENTS.connectionActivated, data: formatConnectionEvent(c) });
         } else if (c.state === 'inactive') {
-          eventBus.emit({ event: EVENTS.connectionDeactivated, data: formatConnection(c) });
+          eventBus.emit({ event: EVENTS.connectionDeactivated, data: formatConnectionEvent(c) });
         }
       },
       onDelete: (c) => eventBus.emit({ event: EVENTS.connectionDeleted, data: formatConnection(c) }),
@@ -1388,18 +1424,18 @@ export const workosPlugin: ServicePlugin = {
       onInsert: (r) =>
         eventBus.emit({
           event: r.type === 'OrganizationRole' ? EVENTS.organizationRoleCreated : EVENTS.roleCreated,
-          data: formatRole(r, ws),
+          data: r.type === 'OrganizationRole' ? formatRole(r, ws) : formatEnvironmentRoleEvent(r, ws),
         }),
       onUpdate: (r) =>
         eventBus.emit({
           event: r.type === 'OrganizationRole' ? EVENTS.organizationRoleUpdated : EVENTS.roleUpdated,
-          data: formatRole(r, ws),
+          data: r.type === 'OrganizationRole' ? formatRole(r, ws) : formatEnvironmentRoleEvent(r, ws),
         }),
       onDelete: (r) => {
         // The role routes delete the role row before cascading its joins, so the
         // permissions are still resolvable here. Production's organization_role.deleted
         // carries them; its role.deleted never does.
-        const data = formatRole(r, ws);
+        const data = r.type === 'OrganizationRole' ? formatRole(r, ws) : formatEnvironmentRoleEvent(r, ws);
         if (r.type === 'OrganizationRole') {
           eventBus.emit({ event: EVENTS.organizationRoleDeleted, data });
         } else {

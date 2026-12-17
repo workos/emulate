@@ -623,6 +623,12 @@ export const ID_PREFIX_REQUIREMENTS: Record<string, IdPrefixRequirement> = {
     source: 'ApiKey',
     conflicts: [],
   },
+  application_grant: {
+    prefix: 'app_grant',
+    example: 'app_grant_01EHWNCE74X7JSDV0X3SZ3KJNY',
+    source: 'EventSchema',
+    conflicts: [],
+  },
   audit_log_export: {
     prefix: 'audit_log_export',
     example: 'audit_log_export_01GBZK5MP7TD1YCFQHFR22180V',
@@ -755,6 +761,18 @@ export const ID_PREFIX_REQUIREMENTS: Record<string, IdPrefixRequirement> = {
     source: 'Flag',
     conflicts: [],
   },
+  flag_rule: {
+    prefix: 'flag_rule',
+    example: 'flag_rule_01EHZNVPK3SFK441A1RGBFSHRT',
+    source: 'FlagRule',
+    conflicts: [],
+  },
+  flag_target: {
+    prefix: 'flag_target',
+    example: 'flag_target_01EHZNVPK3SFK441A1RGBFSHRT',
+    source: 'FlagTarget',
+    conflicts: [],
+  },
   group: {
     prefix: 'group',
     example: 'group_01HXYZ123456789ABCDEFGHIJ',
@@ -773,10 +791,22 @@ export const ID_PREFIX_REQUIREMENTS: Record<string, IdPrefixRequirement> = {
     source: 'UserlandUserInvite',
     conflicts: [],
   },
+  issuer_trust: {
+    prefix: 'issuer_trust',
+    example: 'issuer_trust_01JZ8X4N2R7Q9M3K5T6V8W0Y1A',
+    source: 'IssuerTrust',
+    conflicts: [],
+  },
   it_contact: {
     prefix: 'it_contact',
     example: 'it_contact_01HXYZ123456789ABCDEFGHIJ',
     source: 'ItContact',
+    conflicts: [],
+  },
+  logout_uri: {
+    prefix: 'logout_uri',
+    example: 'logout_uri_01EHZNVPK3SFK441A1RGBFSHRT',
+    source: 'LogoutUri',
     conflicts: [],
   },
   magic_auth: {
@@ -821,10 +851,22 @@ export const ID_PREFIX_REQUIREMENTS: Record<string, IdPrefixRequirement> = {
     source: 'Profile',
     conflicts: [],
   },
+  protected_resource: {
+    prefix: 'protected_resource',
+    example: 'protected_resource_01JZ8X4N2R7Q9M3K5T6V8W0Y1A',
+    source: 'ProtectedResource',
+    conflicts: [],
+  },
   radar_challenge: {
     prefix: 'radar_challenge',
     example: 'radar_challenge_01HWZBQZY2M3AMQW166Q22K88F',
     source: 'RadarChallenge',
+    conflicts: [],
+  },
+  radar_detection: {
+    prefix: 'detection',
+    example: 'detection_01HZBC6N1EB1ZY7KG32X',
+    source: 'RadarDetection',
     conflicts: [],
   },
   redirect_uri: {

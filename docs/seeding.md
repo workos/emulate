@@ -74,6 +74,9 @@ A pinned id must be a non-empty string, and ids must be unique within `organizat
 the earlier record in the store). The pinned id is what the API, login tokens, and webhooks
 report for that resource.
 
+Directories, their groups and their users can pin ids too: see
+[Pinning directory ids](#pinning-directory-ids).
+
 For OAuth-based logins (`authorization_code`, `refresh_token`, `device_code`), the authenticate
 response omits `authentication_method` by default: the hosted authorize flow carries no provider
 information, and the spec's `authentication_method` enum has no generic `OAuth` value — only
@@ -211,6 +214,36 @@ the domains as they stood at that moment — then writes the domains, which repo
 `organization_domain.created` and `organization_domain.deleted`. A domain-only update therefore
 emits no `organization.updated`, and one that also renames the organization carries the
 pre-change domains in that event while the response carries the new ones.
+
+## Organization SSO policies
+
+Production configures an organization's authentication policy and domain policy in the Dashboard;
+neither is on the API, so the seed is where the emulator takes them from.
+
+```yaml
+organizations:
+  - name: Acme Corp
+    domains:
+      - domain: acme.com
+        state: verified
+    require_sso: true
+    domain_policy:
+      - acme.com
+connections:
+  - name: Acme SAML
+    organization: Acme Corp
+    connection_type: GenericSAML
+```
+
+| Field           | Default | Meaning                                                                                                                                    |
+| --------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `require_sso`   | `false` | The organization allows SSO only. Hosted sign-in sends the people its policy governs to `/sso/authorize` for the organization's connection |
+| `domain_policy` | none    | The verified domains the organization's settings apply to for every address, member or not, whatever organization the sign-in selected     |
+
+A `domain_policy` entry that is not one of the organization's `verified` domains fails the boot, and
+so does a domain listed by two organizations: production allows one per environment. Neither field
+appears on the organization the API returns. The routing order is under
+[Authentication](behavior.md#hosted-sign-in-applies-organization-and-domain-sso-policies).
 
 ## Organization IT contacts
 
@@ -374,14 +407,15 @@ The `access_token` is an RS256 JWT signed with the same key the emulator publish
 `GET /sso/jwks/:client_id` (and `GET /oauth2/jwks`), so a consumer validating with JWKS — e.g.
 `jose` — verifies it with no emulator-specific shims. Its claims:
 
-| Claim    | Value                                                  |
-| -------- | ------------------------------------------------------ |
-| `iss`    | the emulator base URL (e.g. `http://localhost:4100`)   |
-| `aud`    | the app's `audience` if set, otherwise the `client_id` |
-| `sub`    | the requesting `client_id`                             |
-| `jti`    | a unique token identifier (ULID)                       |
-| `scope`  | granted scopes, space-delimited                        |
-| `org_id` | the application's owning organization                  |
+| Claim       | Value                                                  |
+| ----------- | ------------------------------------------------------ |
+| `iss`       | the emulator base URL (e.g. `http://localhost:4100`)   |
+| `aud`       | the app's `audience` if set, otherwise the `client_id` |
+| `sub`       | the requesting `client_id`                             |
+| `client_id` | the requesting `client_id`, equal to `sub`             |
+| `jti`       | a unique token identifier (ULID)                       |
+| `scope`     | granted scopes, space-delimited                        |
+| `org_id`    | the application's owning organization                  |
 
 The claim set mirrors a production M2M token, because the SDKs parse it: scopes are a
 space-delimited `scope` **string** (not an array, and not `scp`), and `jti` is always present —
@@ -764,6 +798,37 @@ for a `linked` directory, plus `dsync.group.created` and `dsync.user.created`, a
 `GET /events`. They are not delivered to a seeded webhook endpoint, which registers after them —
 as with every other seeded resource. `DELETE /directories/:id` emits `dsync.deleted`, which is
 delivered.
+
+### Pinning directory ids
+
+A directory, a directory user, and a group in its object form accept an optional `id`. Pin them
+to match what your real WorkOS environment emits, so a backend that stores directory-sync ids —
+from the API or from `dsync.*` webhooks — still resolves them after a restart, which otherwise
+mints fresh ids each time the seed re-runs. Omit an `id` and it is generated as before; a group
+declared as a bare string always gets a generated id.
+
+```yaml
+directories:
+  - id: directory_01ABC... # optional; generated if omitted
+    name: Acme Okta
+    organization: Acme Corp
+    groups:
+      - id: directory_group_01DEF... # optional; generated if omitted
+        name: Engineering
+        role: member
+      - Contractors # bare string: id generated
+    users:
+      - id: directory_user_01GHI... # optional; generated if omitted
+        email: dev@acme.com
+        groups:
+          - Engineering # still joined by name
+```
+
+The rules are those of the other pinned ids: an id must be a non-empty, URL-safe string
+(letters, digits, `_` or `-`). Directory ids must be unique across `directories`, and group and
+user ids across all directories, since each is stored in one collection shared by every
+directory. Users still join groups by name. The pinned ids are what the directory routes, the
+`dsync.*` events emitted at seed time, and later webhooks report.
 
 ## Feature Flags
 

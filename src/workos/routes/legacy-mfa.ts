@@ -9,7 +9,7 @@ import {
   newTotp,
   redeemOneTimeCode,
   touchFactorVerified,
-  verifyOneTimeCode,
+  verifyChallengeCode,
 } from '../helpers.js';
 
 export function legacyMfaRoutes(ctx: RouteContext): void {
@@ -90,7 +90,7 @@ export function legacyMfaRoutes(ctx: RouteContext): void {
     const challenge = ws.authChallenges.get(c.req.param('id'));
     if (!challenge) throw notFound('Authentication Challenge', c.req.param('id'));
 
-    const outcome = verifyOneTimeCode(ws.authChallenges, challenge, code);
+    const outcome = verifyChallengeCode(ws, challenge, code);
     switch (outcome) {
       case 'previously_used':
         throw new WorkOSApiError(

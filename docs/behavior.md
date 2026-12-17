@@ -10,6 +10,21 @@ emulator knowingly differs. Which routes exist is in SUPPORTED.md; how data gets
 
 `external_id` is unique across organizations: `400 external_id_already_used` on create and update.
 
+`DELETE /organizations/{id}` answers `202` with the text body `Accepted`, as production does when it queues the deletion; the emulator has removed the organization by the time it answers.
+
+### Metadata
+
+`PUT /organizations/{id}` merges `metadata` into what is stored, as production's
+`CustomMetadataService.update` does. It never replaces the object. The same rule applies to
+`PUT /user_management/users/{id}`.
+
+| `metadata` in the request | Result                                           |
+| ------------------------- | ------------------------------------------------ |
+| absent or `null`          | unchanged                                        |
+| `{}`                      | cleared                                          |
+| `{"plan": "pro"}`         | `plan` is added or replaced; the other keys stay |
+| `{"plan": null}`          | `plan` is removed; the other keys stay           |
+
 ### Domains
 
 Domains are stored lowercased and validated as production does: a `domain_data` entry needs a
@@ -37,7 +52,11 @@ hooks.
 
 The email-change confirm and send endpoints and the waitlist endpoints are not implemented.
 
+`DELETE /user_management/users/{id}` answers an empty `200`, as production does, not a `204`.
+
 `PUT /user_management/users/{id}` applies `email` — a malformed address is `400 invalid_email`, one another user holds is `400 email_not_available`, and a changed address is unverified until something verifies it; an email-verification code sent to the old address is a `404`, since production checks a code against the factor of the user's current address, which has no challenge yet — and refuses `email_verified: false` on a verified user with `400 email_already_verified`. An `external_id` another user holds is `400 external_id_already_used` on update, and on create a `400 user_creation_error` carrying `external_id_already_used`.
+
+`PUT /user_management/users/{id}` merges `metadata` under the [organization rule](#metadata): a key set to `null` is removed, `{}` clears the object, and an absent or `null` field leaves it unchanged.
 
 ### Passwords are held to production's policy
 
@@ -76,7 +95,7 @@ Finish the sign-in by exchanging that token for a session scoped to the chosen o
 ```bash
 curl -X POST http://localhost:4100/user_management/authenticate \
   -H "Content-Type: application/json" \
-  -d '{"grant_type":"urn:workos:oauth:grant-type:organization-selection","pending_authentication_token":"pending_...","organization_id":"org_..."}'
+  -d '{"client_id":"client_...","client_secret":"sk_test_default","grant_type":"urn:workos:oauth:grant-type:organization-selection","pending_authentication_token":"pending_...","organization_id":"org_..."}'
 ```
 
 Only `active` memberships count — an unaccepted invitation or a deactivated member is never selected. Passing `invitation_token` to the `authorization_code`, `password`, or Magic Auth grants accepts the invitation as part of the login, joining the user to the invited organization and scoping the session to it, so there is no selection step; a token that is unknown, expired, or already used is rejected with `invitation_invalid`, and one addressed to somebody else with `invitation_cannot_be_used_for_email`. Once a session exists, only an explicit `organization_id` on a refresh (`switchToOrganization`) moves it between organizations — and only into one the user is an active member of. A refresh naming an organization the user does not belong to, or belongs to inactively, answers `{"error": "organization_membership_not_found", "error_description": "User is not a member of the organization."}`; one naming an organization that does not exist answers `organization_not_found`. Neither rotates the token, and a switch that succeeds mints the membership's `role`, `roles` and `permissions` the way a fresh login would.
@@ -102,7 +121,7 @@ The gate creates an email verification, so the code arrives on the `email_verifi
 ```bash
 curl -X POST http://localhost:4100/user_management/authenticate \
   -H "Content-Type: application/json" \
-  -d '{"grant_type":"urn:workos:oauth:grant-type:email-verification:code","pending_authentication_token":"pending_...","code":"123456"}'
+  -d '{"client_id":"client_...","client_secret":"sk_test_default","grant_type":"urn:workos:oauth:grant-type:email-verification:code","pending_authentication_token":"pending_...","code":"123456"}'
 ```
 
 The resulting session records the method that was gated (`password`), not the verification step. The pending token is the only way to name the user: production's request schema for this grant has no `user_id`, so the emulator reads none either, and a request without the token is a malformed one (`invalid_request`). Fixtures that sign in with a password want `email_verified: true`, in a seed file or on `POST /user_management/users`.
@@ -127,7 +146,22 @@ Production's `provider`, `connection_id` and `organization_id` are exclusive, an
 | `provider` (`authkit` or a social provider) with `organization_id` | Hosted sign-in with the organization pre-selected, as production                                                                                                       |
 | `connect_request`                                                  | Unchanged: the validated `/oauth2/authorize` request supplies its own parameters                                                                                       |
 
-`client_id`, `redirect_uri`, `state`, `login_hint`, `code_challenge` and `code_challenge_method` travel with the request, and `client_id` is required on this path as `/sso/authorize` requires it. The code is bound to that `client_id` the way a hosted code is, so the token names the client that started the authorization whatever `client_id` the redeeming request sends. A PKCE challenge binds the SSO code the way it binds a hosted one: the exchange needs the matching `code_verifier` (`invalid_request` without one, `invalid_grant` on a mismatch, and the code is unspent either way), and `POST /sso/token` refuses the code outright as `invalid_grant`, also without spending it, since production's standalone token endpoint takes no verifier and a bound code is AuthKit's alone to redeem.
+`client_id`, `redirect_uri`, `state`, `login_hint`, `code_challenge` and `code_challenge_method` travel with the request, and `client_id` is required on this path as `/sso/authorize` requires it. The code is bound to that `client_id` the way a hosted code is, so the token names the client that started the authorization whatever `client_id` the redeeming request sends. A PKCE challenge binds the SSO code the way it binds a hosted one: the exchange needs the matching `code_verifier` (`invalid_request` without one, `invalid_grant` on a mismatch, and the code is unspent either way). The standalone `POST /sso/token` endpoint also accepts a matching verifier, but still requires `client_secret` (see [SSO](#sso)).
+
+### Hosted sign-in applies organization and domain SSO policies
+
+Production's hosted sign-in sends a person straight to an organization's IdP when a policy requires SSO. The emulator applies the same step once the email is known: the `login_hint`, the address the `--interactive` email page submits, or the first user's when a headless request names nobody. The first rule that matches decides:
+
+| Order | Condition                                                                                                           | Organization whose setting applies |
+| ----- | ------------------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| 1     | An organization's domain policy covers the email's domain, member or not, whatever `organization_id` says           | That organization                  |
+| 2     | `organization_id` names an organization the user is an active member of                                             | That organization                  |
+| 3     | No `organization_id`, and the user is an active member of exactly one organization that verified the email's domain | That organization                  |
+| 4     | None of the above                                                                                                   | None: hosted sign-in               |
+
+When the deciding organization has `require_sso: true` and holds an SSO connection, the answer is `302` to `/sso/authorize?organization=…` with `client_id`, `redirect_uri`, `state`, `login_hint`, `code_challenge` and `code_challenge_method`, and the exchange reports `authentication_method: SSO` scoped to that organization, as in the section above. Otherwise the hosted sign-in continues.
+
+Both settings are seeded (see [Organization SSO policies](seeding.md#organization-sso-policies)) and off by default. Production turns an organization SSO-only when its first connection is set up; the emulator does not, so a seed that pairs `provider=authkit` with an organization holding a connection keeps the hosted flow until it opts in. Two more differences: an organization that requires SSO with no SSO connection keeps the hosted flow, and a `connect_request` sign-in (from `/oauth2/authorize`) skips the policy step, since its code is redeemed at `/oauth2/token`. Shared-domain discovery's "Continue with SSO" choice is not modeled, so rule 4 always ends on the hosted sign-in.
 
 ### Refresh tokens rotate, with a 30-second replay grace period
 
@@ -137,25 +171,49 @@ The emulator issues a new refresh token on every refresh and retires the one you
 
 `/user_management/authenticate` mints access tokens whose `exp` is 300 seconds after `iat`, on every grant and every refresh: production's default "Access token duration" on the application's Sessions tab. Earlier emulator versions minted an hour. The seed's [`sessionSettings`](seeding.md#session-settings) changes the figure the way the dashboard does; nothing at runtime can, and a JWT template may not set `exp`.
 
+### Client credentials
+
+Production guards `POST /user_management/authenticate` before it validates the body or any grant
+reads it, in this order: `client_id`, PKCE, `client_secret`, then the verdict on whether anything
+credentialed the request. The emulator runs the same four checks:
+
+| Check           | Rule                                                                                                                                                                                                                                                                                                                                                    |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `client_id`     | Required: missing is `400 invalid_request` "Missing required parameter: client_id.". Any value in the `client_` form names the emulator's one environment; anything else is `400 invalid_client` "Invalid client id.", what production answers for an id it cannot resolve to an application.                                                           |
+| PKCE            | A code minted against a `code_challenge` redeems only with the verifier that reproduces it, and a verifier sent for a code without a challenge, an unknown code included, is refused too: `400 invalid_grant` "Invalid code verifier.", before the grant runs, so the code is not spent and no authentication event is recorded.                        |
+| `client_secret` | When sent, it has to be an API key the emulator accepts for `Authorization: Bearer`, unexpired; any other value is `400 invalid_client` "Invalid client secret.".                                                                                                                                                                                       |
+| Verdict         | The request passes with a valid secret, a verified PKCE verifier, or a `refresh_token` or `device_code` grant, which are credentials of their own. Anything else is `400 invalid_client` "Invalid client secret.", production's wording for a missing secret as well as a wrong one. An API key in the `Authorization` header does not stand in for it. |
+
+Hosted AuthKit's `/x/authkit/users/authenticate` is guarded by its own session bearer in production,
+which the emulator does not model: that alias authenticates with the API key and skips the client
+id and client secret checks. PKCE is not a client credential, so the alias is held to it: a code
+minted against a challenge redeems there only with its verifier.
+
 ### Authentication failure shapes
 
 `POST /user_management/authenticate` does not use one error shape for every failure. Which shape you get depends on the failure, not only on the grant: any malformed request is OAuth-shaped, and among credential failures three grants are OAuth-shaped and the rest plain.
 
-| Failure                                                                      | Body                                                                                                                          | Node SDK raises                |
-| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| `grant_type` outside production's public list, legacy names too              | `{"code": "invalid_request_parameters", "message": "…", "errors": […]}` (422)                                                 | `UnprocessableEntityException` |
-| Malformed request — missing parameter, any grant                             | `{"error": "invalid_request", "error_description": "…"}`                                                                      | `OauthException`               |
-| `authorization_code` — unknown, expired, bad verifier, user gone             | `{"error": "invalid_grant", "error_description": "…"}`                                                                        | `OauthException`               |
-| `refresh_token` — unknown, expired, already exchanged, user gone             | `{"error": "invalid_grant", "error_description": "…"}`                                                                        | `OauthException`               |
-| `refresh_token` — switch to an organization the user is not in               | `{"error": "organization_membership_not_found\|organization_not_found", …}`                                                   | `OauthException`               |
-| Device code — pending, expired, unknown, or user deleted                     | `{"error": "authorization_pending\|expired_token\|invalid_grant", …}`                                                         | `OauthException`               |
-| `password` — wrong password                                                  | `{"code": "invalid_credentials", "message": "…"}` (400)                                                                       | `GenericServerException`       |
-| Magic Auth, email verification, MFA — wrong, expired, reused, or locked code | `{"code": "invalid_one_time_code\|one_time_code_expired\|one_time_code_previously_used\|one_time_code_too_many_attempts", …}` | `GenericServerException`       |
-| Pending token spent on a grant other than its own                            | `{"message": "…"}` (400, no `code`)                                                                                           | `GenericServerException`       |
-| `mfa-totp` — challenge belongs to another user                               | `{"code": "user_mismatch", "message": "…"}` (400)                                                                             | `GenericServerException`       |
-| Step-up (MFA, org selection, email verification)                             | `{"code": "…", "message": "…"}` (403)                                                                                         | `AuthenticationException`      |
+| Failure                                                                                       | Body                                                                                                                               | Node SDK raises                |
+| --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| `grant_type` outside production's public list, legacy names too                               | `{"code": "invalid_request_parameters", "message": "…", "errors": […]}` (422)                                                      | `UnprocessableEntityException` |
+| `client_id` missing                                                                           | `{"error": "invalid_request", "error_description": "Missing required parameter: client_id."}`                                      | `OauthException`               |
+| `client_id` not a client id; `client_secret` missing, wrong, or expired                       | `{"error": "invalid_client", "error_description": "…"}`                                                                            | `OauthException`               |
+| `authorization_code` — `code_verifier` wrong, missing, or sent for a code without a challenge | `{"error": "invalid_grant", "error_description": "Invalid code verifier."}`                                                        | `OauthException`               |
+| Required field missing, empty, or the wrong type; malformed `email`                           | `{"code": "invalid_request_parameters", "message": "Validation failed", "errors": [{"code": "<field>_string_required", …}]}` (422) | `UnprocessableEntityException` |
+| `refresh_token` missing                                                                       | `{"error": "invalid_request", "error_description": "Missing refresh token."}`                                                      | `OauthException`               |
+| `authorization_code` — unknown, expired, user gone                                            | `{"error": "invalid_grant", "error_description": "…"}`                                                                             | `OauthException`               |
+| `refresh_token` — unknown, expired, already exchanged, user gone                              | `{"error": "invalid_grant", "error_description": "…"}`                                                                             | `OauthException`               |
+| `refresh_token` — switch to an organization the user is not in                                | `{"error": "organization_membership_not_found\|organization_not_found", …}`                                                        | `OauthException`               |
+| Device code — pending, expired, unknown, or user deleted                                      | `{"error": "authorization_pending\|expired_token\|invalid_grant", …}`                                                              | `OauthException`               |
+| `password` — wrong password                                                                   | `{"code": "invalid_credentials", "message": "…"}` (400)                                                                            | `GenericServerException`       |
+| Magic Auth, email verification, MFA — wrong, expired, reused, or locked code                  | `{"code": "invalid_one_time_code\|one_time_code_expired\|one_time_code_previously_used\|one_time_code_too_many_attempts", …}`      | `GenericServerException`       |
+| Pending token spent on a grant other than its own                                             | `{"message": "…"}` (400, no `code`)                                                                                                | `GenericServerException`       |
+| `mfa-totp` — challenge belongs to another user                                                | `{"code": "user_mismatch", "message": "…"}` (400)                                                                                  | `GenericServerException`       |
+| Step-up (MFA, org selection, email verification)                                              | `{"code": "…", "message": "…"}` (403)                                                                                              | `AuthenticationException`      |
 
-`password` is an RFC 6749 grant, but production fails its credentials with the plain shape, so the emulator does too — while a `password` request that omits a parameter still answers `invalid_request` OAuth-style. Both halves come from the spec, whose authenticate 400 lists `invalid_request` and `invalid_grant` only as `{error, error_description}` and `invalid_credentials` and the one-time-code errors only as `{code, message}`. A `grant_type` production does not list fails body validation there before any grant runs, and the emulator answers with the same 422: `invalid_request_parameters`, with one `grant_type_required` error whose message spells out the accepted list. The legacy `urn:workos:oauth:grant-type:magic-auth` and `urn:workos:oauth:grant-type:email-verification` names (without the `:code` suffix) are outside that list and fail the same way. A grant production does list but the emulator does not implement — the Radar challenges and email completion — is reported as `invalid_request` rather than `unsupported_grant_type`, which the spec gives to `/sso/token` alone.
+`password` is an RFC 6749 grant, but production fails its credentials with the plain shape, so the emulator does too. The spec's authenticate 400 lists `invalid_request` and `invalid_grant` only as `{error, error_description}` and `invalid_credentials` and the one-time-code errors only as `{code, message}`.
+
+A missing parameter is neither: production validates the body before any grant runs, with the class-validator rules its DTOs declare, and answers `422 invalid_request_parameters` with one `errors[]` entry per failing field in the DTO's order — `grant_type_string_required` "Grant Type must be a non-empty string." for an absent or empty `grant_type`, `<field>_string_required` with "… must be a non-empty string." for a required field that is missing or empty (also an optional one sent empty) and "… must be a string." for a wrong type, and `email_required` "Email must be a valid email address." for an address `IsEmail` refuses — validator.js's rule: a dot-atom local part and a domain of whole labels (letters, digits, inner hyphens; no underscore, no empty label, no trailing dot) ending in an alphabetic TLD of two or more characters, so `alice@example`, `alice@.com` and `alice@exa_mple.org` fail — checked as sent, so a padded one fails too. Magic Auth's DTO lists `IsEmail` first, so its `email` reports that error whatever is wrong with it, and is not checked at all once `user_id` names the user. The base body (`grant_type` and the optional context fields) is validated before the grant's own fields, so its failures come back alone. `refresh_token` is optional to its DTO: a missing one is the grant's own `400 invalid_request` "Missing refresh token.". A `grant_type` outside production's list is the same 422 with one `grant_type_required` error whose message spells out the accepted list. The legacy `urn:workos:oauth:grant-type:magic-auth` and `urn:workos:oauth:grant-type:email-verification` names (without the `:code` suffix) are outside that list and fail the same way. A grant production does list but the emulator does not implement — the Radar challenges and email completion — is reported as `invalid_request` rather than `unsupported_grant_type`, which the spec gives to `/sso/token` alone.
 
 `/sso/token` is OAuth-shaped throughout, matching its spec definition.
 
@@ -190,13 +248,16 @@ Messages name the email for Magic Auth and email verification (`One-time code fo
 
 ## Organization Memberships
 
-`POST` and `PUT /user_management/organization_memberships` answer a `role_slug` (or any of `role_slugs`) that names no role with `422 invalid_role`. A slug resolves to a role of that organization or of the environment; `member` and `admin` always resolve, since production creates both with every environment, so they need no seeding. `GET /user_management/organization_memberships` wants an `organization_id` or a `user_id` (`400 missing_user_id_or_organization_id`).
+`POST` and `PUT /user_management/organization_memberships` answer a `role_slug` (or any of `role_slugs`) that names no role with `422 invalid_role`. A slug resolves to a role of that organization or of the environment; `member` and `admin` always resolve, since production creates both with every environment, so they need no seeding. `GET /user_management/organization_memberships` wants an `organization_id` or a `user_id` (`400 missing_user_id_or_organization_id`). `DELETE /user_management/organization_memberships/:id` refuses a membership that reports `directory_managed` with `422 organization_membership_directory_managed`: Directory Sync removes it when the user leaves the directory. Any other membership is deleted with an empty `200`, as production answers, not a `204`.
 
 One assumption runs through the membership and invitation routes: multiple roles are enabled for the environment, so `role_slugs` is accepted wherever production accepts it with that setting on, and `multiple_roles_not_enabled` is never answered.
 
 ## Groups
 
 A second group with the same name in an organization is a `409` whose body is `{"message": "A group with name: … already exists in the organization.", "error": "Conflict"}` with no `code`, as production's conflict renders; `name` is at most 256 characters and `description` a non-empty string of at most 150 (`null` clears it); a group holds at most 500 members (`400 group_membership_limit_exceeded`).
+
+The group and group-membership lists refuse a query parameter they do not declare; see
+[Unknown Query Parameters](#unknown-query-parameters).
 
 ## Invitations
 
@@ -211,14 +272,29 @@ An invitation's `state` is derived when it is read, so one expires on its own on
 - **One SSO connection per organization.** A second one is `400 {"message": "Organization 'org_…' already has a Connection.", "code": "connection_already_exists_for_organization", "organization_id": "org_…"}` — production's body exactly, which the OpenAPI spec does not list. Delete the connection first to replace it. OAuth connections do not count: they are environment-level in production, and an organization a seed binds one to can still hold its SSO connection. The same rule holds for directories, where the seed is the only way to create one: a second directory for an organization fails the boot.
 - **SAML and OIDC types only**, with the protocol's options present: `saml_options` carries `idp_metadata_url` or the manual IdP fields (`idp_sso_url` and at least one `idp_signing_certs` entry), `oidc_options` carries `discovery_endpoint`, `client_id` and a `client_secret` (or `token_authentication_method: private_key_jwt`). `connection_type` may be omitted and is then `GenericSAML` or `GenericOIDC` — production infers a vendor from the IdP, which the emulator cannot do. An OAuth or internal type is `connection_type_not_supported`; the cross-field failures (`connection_type_or_options_required`, `both_saml_and_oidc_options_provided`, `connection_type_conflicts_with_options`, `saml_options_required`, `oidc_options_required`, `incomplete_saml_options`, `ambiguous_saml_options`, `client_secret_required`) carry production's codes and messages. Certificates are not parsed and URLs are not fetched.
 - **A created connection starts `validating`** and announces nothing, as in production, where an IdP response has to prove the configuration first. The first login through it — `/sso/authorize` sends a `validating` connection through exactly as an active one — turns it `active` and emits `connection.activated`. A seeded connection keeps its declared `state` (default `active`) and its `domains`; the create endpoint has no `domains` field and ignores one, so a connection it makes has none. `name` defaults to the organization's name.
-- `GET /connections` lists SSO connections only: the OAuth, Magic Link and TestIdp types are left out, as production's listing leaves them out.
+- `GET /connections` lists SSO connections only: the OAuth, Magic Link and TestIdp types are left out, as production's listing leaves them out. The `organization_id`, `connection_type`, `domain` and `state` filters apply before the list is paged.
+- Every connection, in responses and in `connection.*` events, carries the deprecated `status` the spec requires beside `state`: `linked` for an `active` or `validating` connection and `unlinked` for an `inactive` one, as production derives it. `connection.activated` and `connection.deactivated` also carry the legacy `external_key` their payloads require; the REST Connection object has no such field, and `connection.deleted` carries neither.
 
 The authorization and token endpoints check what production checks:
 
 - `GET /sso/authorize` requires `client_id`. Without one production lands on its own error page as `client_id_invalid`, before the `redirect_uri` is read; the emulator has no such page and registers no clients, so an absent id is `400 {"message": "Missing or invalid client_id.", "code": "client_id_invalid"}` and any id that is present is accepted.
 - An `inactive` connection is not a 404 but a redirect back to `redirect_uri` with `error=connection_unlinked`, production's description of the selector (`The connection 'conn_…' is inactive.`, or the organization, domain or provider variant), the `state`, and an `error_uri` pointing at the error-code reference — so a callback handler sees the failure the way it would in production.
 - `POST /sso/token` requires `client_id` and `client_secret`. The secret is an API key of the environment — in production it is looked up among the environment's keys, here among the emulator's (`sk_test_default`, or the keys you configured) — and a wrong one is `400 {"error": "invalid_client", "error_description": "Invalid client secret."}`, with no `authentication.sso_failed` event, since nothing was authenticated. The `client_id` is only required to be present, and becomes the access token's `aud`.
+- `POST /sso/token` takes its parameters as JSON or as an `application/x-www-form-urlencoded` form, as production does. `@workos-inc/node`'s `getProfileAndToken` sends the form.
 - An authorization code lives five minutes, as production's do.
+
+### PKCE
+
+Standalone SSO accepts S256 PKCE, including through the interactive login page. Enforcement is always on, as production enforces it; failures leave the code unspent. `client_secret` remains required, with or without PKCE. Codes without a challenge still work without a verifier.
+
+| Code                            | Condition                                                                                                                                | Status |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| `invalid_code_challenge_method` | Authorize has a challenge or method, but method is not `S256` (including absent or `plain`)                                              | 400    |
+| `code_challenge_missing`        | Authorize has method `S256` without a challenge                                                                                          | 400    |
+| `invalid_grant`                 | Token verifier is not a non-empty string, mismatches the S256 challenge, is missing for a bound code, or is supplied for an unbound code | 400    |
+| `invalid_request`               | Token request omits `client_secret`, even with a valid verifier                                                                          | 400    |
+
+Authorize errors use production's codes and descriptions in the emulator's JSON `code`/`message` envelope, without redirecting to the caller. Production instead redirects to its own error page, which the emulator does not host. Token errors use production's OAuth `error`/`error_description` envelope.
 
 ## Directory Sync
 
@@ -226,20 +302,21 @@ Read-only over HTTP, as production is: a directory is connected in the dashboard
 `POST` route to emulate, and the seed file is the only way to get one
 ([seeding.md](seeding.md#directory-sync)). A seeded directory's group-to-role mappings are resolved
 onto the organization memberships, which then report `directory_managed`, and an organization holds
-one directory, as it holds one SSO connection. `DELETE /directories/:id` emits a delivered
+one directory, as it holds one SSO connection. `DELETE /directories/:id` answers `202`
+with the text body `Accepted`, as production does when it queues the deletion, and emits a delivered
 `dsync.deleted` — except for an `unlinked` directory with no groups, which production deletes
 silently. Removing a user from a group emits `dsync.group.user_removed`.
 
 ## Multi-Factor Auth
 
-TOTP codes are accepted without verifying the shared secret. A challenge is verified under the
+A TOTP code computed from the factor's `totp.secret` verifies a challenge, at `POST /auth/challenges/{id}/verify`, on the `mfa-totp` grant and on the hosted login page, with production's parameters (otplib's defaults: HMAC-SHA1, six digits, 30-second steps, one step of drift either way), so a client using otplib, speakeasy or an authenticator app completes enrollment and signs in as it does live. The six-digit code the emulator stores on the challenge when it creates it verifies too, as the convenience for a test that reads it off the store. Production also refuses a code reused across challenges within its window; the emulator does not. A challenge is verified under the
 [one-time-code rules](#one-time-codes-are-single-use-latest-only-and-lock-after-three-misses):
 single-use, locked after three wrong codes, and — since a challenge is named by its id — not
 retired when another is issued.
 
 ### Enrolled means verified
 
-`POST /user_management/users/{id}/auth_factors` creates the factor and the enrollment challenge that completes it, and until that challenge is verified at `POST /auth/challenges/{id}/verify` the factor is not enrolled: `GET /user_management/users/{id}/auth_factors` lists verified factors only, and the `password` grant — and the hosted login page — challenges a second factor only when the user has one. A test that wants the `mfa_challenge` step enrolls, reads the enrollment challenge's code off the store (a TOTP code is delivered nowhere), verifies it, and then signs in; an enrollment abandoned at the QR code changes nothing about how the user signs in, as it does live. Seeded `totp: true` factors come up verified.
+`POST /user_management/users/{id}/auth_factors` creates the factor and the enrollment challenge that completes it, and until that challenge is verified at `POST /auth/challenges/{id}/verify` the factor is not enrolled: `GET /user_management/users/{id}/auth_factors` lists verified factors only, and the `password` grant — and the hosted login page — challenges a second factor only when the user has one. A test that wants the `mfa_challenge` step enrolls, verifies the enrollment challenge with a code computed from the returned `totp.secret` (or read off the store), and then signs in; an enrollment abandoned at the QR code changes nothing about how the user signs in, as it does live. Seeded `totp: true` factors come up verified.
 
 ## FGA / Authorization
 
@@ -270,7 +347,10 @@ assignment (one derived from a native group's grant included); production's
 `role_has_group_role_mappings` cannot arise, because the emulator resolves directory group
 mappings onto memberships when it seeds them. Attaching an unknown permission slug to a role is
 `422` `invalid_permission_slug`; removing a permission an organization role does not hold answers
-with the role unchanged.
+with the role unchanged. Replacing the set, attaching one permission, or removing one moves the
+role's `updated_at` to the time of that change, both on the role and on the `role.updated` or
+`organization_role.updated` event. Leaving the set as it is does not move `updated_at` and emits
+nothing.
 
 `PUT /authorization/organizations/{id}/roles/priority` takes `role_priority_order`: every slug that
 applies to the organization, environment roles included (an organization role shadows an
@@ -287,15 +367,36 @@ Every organization owns an implicit `organization` resource whose `external_id` 
 organization's `external_id`, falling back to the organization id. Resources created without parent
 fields attach to it, and it cannot be created, updated, or deleted directly.
 
+### Membership role assignments
+
+Direct role assignments support criteria removal through
+`DELETE /authorization/organization_memberships/{id}/role_assignments`.
+
+`PATCH /authorization/organization_memberships/{id}/role_assignments` accepts `add` and `remove`
+lists, each defaulting to empty, with 1–100 entries combined. Each entry names a `role_slug` and
+selects a resource by `resource_id` or by `resource_type_slug` and `resource_external_id`.
+All entries are validated before any assignments change. Matching uses the resolved role and
+resource IDs, so an organization role shadows an environment role with the same slug.
+
+| Code                               | Condition                                                                                              | Status |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------ | ------ |
+| —                                  | Update succeeds with no response body; existing adds and unmatched removals are skipped.               | 204    |
+| `role_assignment_update_overlap`   | Both lists resolve to the same role and resource pair.                                                 | 400    |
+| `entity_not_found`                 | The membership, role, or resource is unknown, or the role or resource belongs to another organization. | 404    |
+| `cannot_remove_group_sourced_role` | A removal matches only grants the membership holds through a group.                                    | 409    |
+| — or `unprocessable_entity`        | The request fails body validation, including the combined entry count.                                 | 422    |
+| `NoResourceIdentifierProvided`     | An entry has no resource selector.                                                                     | 422    |
+| `BothResourceIdentifiersProvided`  | An entry provides both complete resource selectors.                                                    | 422    |
+
 ### Native group authorization
 
 Native AuthKit groups can receive scoped roles through
 `/authorization/groups/{groupId}/role_assignments`: create and list assignments, then get or delete
 one by ID or remove by role and resource criteria. Omitting the resource targets the
-organization's own resource. Direct role assignments also support criteria removal through
-`DELETE /authorization/organization_memberships/{id}/role_assignments`. Duplicate group
-assignments return `409` with code `duplicate_group_role_assignment`; an unknown role slug is a
-`404`, as is group criteria removal that matches nothing; roles and resources from another
+organization's own resource. Duplicate group assignments return `409` with code
+`duplicate_group_role_assignment`, while a repeated direct assignment (same membership, role and
+resource) answers `201` with the assignment already held, as production does; an unknown role slug
+is a `404`, as is group criteria removal that matches nothing; roles and resources from another
 organization are rejected. Permission checks, effective-permission lists, and accessible-resource discovery resolve
 current group membership and include grants on resource ancestors. Removing a member or group
 revokes its derived access immediately. Membership and resource assignment lists expose inherited
@@ -304,13 +405,23 @@ Deleting a role, group, or resource also removes its group grants. The emulator 
 role-assignment webhook events. Bulk group assignment replacement is not yet supported.
 
 Resource updates accept the Node SDK's `PATCH` endpoints by ID and by organization, resource type,
-and external ID. The earlier `PUT`-by-ID endpoint remains available.
+and external ID. The earlier `PUT`-by-ID endpoint remains available. Deletes are served by ID and by
+organization, resource type, and external ID, with the same rules: `409` `resource_has_dependents`
+for a resource with descendants or role assignments unless `cascade_delete=true`, which deletes them
+with it.
 
 ## Audit Logs
 
 Events are ingested with production's `{organization_id, event}` body, validated the way its DTO
-validates them, and stored under their idempotency key. No action schemas are registered, so any
-action, target type and metadata are accepted. Export generation is not implemented.
+validates them, and stored under their idempotency key. Export generation is not implemented.
+
+`POST /audit_logs/actions/:actionName/schemas` answers `201` with the created `audit_log_schema`,
+creating the action first when it does not exist. A schema that matches the action's latest version
+answers that version instead of adding one, as production does; one that differs adds the next
+`version`.
+`GET /audit_logs/actions/:actionName/schemas` lists an action's versions, newest first, and is a
+`404` for an unknown action. Ingested events are not checked against these schemas, so any
+action, target type and metadata are accepted.
 
 ## Vault
 
@@ -525,6 +636,67 @@ implemented. Agent access tokens are signed with the emulator key (`typ: at+jwt`
 `sub_profile: ai_agent`) so JWKS validation works; delegated permissions are recomputed from the
 member's current role at every mint and refresh. Agent tokens carry the `workos-emulate` placeholder
 audience, since nothing at the API-key-authenticated token endpoint names a client.
+
+## Unknown Query Parameters
+
+Production checks each route's query on its own terms, and only some routes refuse a parameter
+they do not declare. The emulator refuses on those routes, with production's body, and ignores an
+unknown parameter everywhere else, as production does there.
+
+| Routes                                                                                                                                                   | Status | Body                                                                                                                                                                  |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /user_management/invitations`, `GET /user_management/users/{id}/sessions`                                                                           | 422    | `{"message": "Validation failed", "code": "invalid_request_parameters", "errors": [{"code": "<name>_not_supported", "message": "property <name> should not exist"}]}` |
+| `GET /feature-flags`, `GET /organizations/{organizationId}/feature-flags`, `GET /user_management/users/{userId}/feature-flags`, `GET /webhook_endpoints` | 400    | `{"message": ["property <name> should not exist"], "error": "Bad Request"}` — Nest's stock pipe, one line per failure, no `code`                                      |
+| Every other route below                                                                                                                                  | 422    | `{"message": "Validation failed", "errors": [{"field": "<name>", "code": "property <name> should not exist"}]}`                                                       |
+
+There is one `errors` entry (or `message` line) per unknown parameter, in the order they first
+appear. A key is named the way production's parser names it, so `name[]=`, `name[0]=` and
+`name[key]=` are all the parameter `name`. The check runs after authentication and before the
+route looks anything up: a bad API key is still a `401`, and an unknown parameter is refused even
+when the path names an organization or group that does not exist.
+
+The parameters a route declares are the ones the OpenAPI spec lists for it, plus `external_id` on
+`GET /connections`, which production accepts and the spec leaves out.
+
+### Limit and order
+
+The routes below, plus `GET /organizations/{organizationId}/api_keys` and
+`GET /user_management/users/{userId}/api_keys` (whose pipe checks values but lets an unknown
+parameter through), hold `limit` and `order` to production's pagination rules. A bad value is
+reported in the route's body above, after any unknown parameters: the 422 bodies carry the first
+failed constraint per field, the 400 body every one.
+
+| Condition                               | Message                                                        |
+| --------------------------------------- | -------------------------------------------------------------- |
+| `limit` below 1, empty, or not a number | `limit must not be less than 1`                                |
+| `limit` above 100                       | `limit must not be greater than 100`                           |
+| `limit` not an integer                  | `limit must be an integer number`                              |
+| `order` not `normal`, `desc` or `asc`   | `order must be one of the following values: normal, desc, asc` |
+
+A `limit` that is not a number fails all three, so the 400 body lists three lines and a 422 body
+`limit must not be less than 1`. `order=normal` is accepted. It pages like `desc` here, while
+production's `normal` puts the next page in `before` and reads `after` as "newer than"; that gap
+is not closed by this check. Routes outside the table, Vault's list among them, keep clamping the
+value as before. What a route makes of its other declared parameters' values is that route's own
+behavior.
+
+| Feature                  | Routes that refuse unknown query parameters                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Organizations            | `GET /organizations`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| User Management          | `GET /user_management/users`, `GET /user_management/users/{id}/sessions`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Organization Memberships | `GET /user_management/organization_memberships`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| Groups                   | `GET /organizations/{organizationId}/groups`, `GET /organizations/{organizationId}/groups/{groupId}/organization-memberships`, `GET /user_management/organization_memberships/{omId}/groups`                                                                                                                                                                                                                                                                                                                                                                                                       |
+| Invitations              | `GET /user_management/invitations`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| SSO                      | `GET /connections`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| Directory Sync           | `GET /directories`, `GET /directory_groups`, `GET /directory_users`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Multi-Factor Auth        | `GET /user_management/users/{userlandUserId}/auth_factors`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| FGA / Authorization      | `GET /authorization/permissions`, `GET /authorization/resources`, `DELETE /authorization/resources/{resource_id}`, and the `GET` lists under `/authorization/resources/{resource_id}` (`organization_memberships`, `role_assignments`), `/authorization/organizations/{organization_id}/resources/{resource_type_slug}/{external_id}` (`organization_memberships`, `role_assignments`), `/authorization/organization_memberships/{organization_membership_id}` (`resources`, `role_assignments`, and both `resources/…/permissions` lists) and `/authorization/groups/{group_id}/role_assignments` |
+| Audit Logs               | `GET /audit_logs/actions`, `GET /audit_logs/actions/{actionName}/schemas`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Feature Flags            | `GET /feature-flags`, `GET /organizations/{organizationId}/feature-flags`, `GET /user_management/users/{userId}/feature-flags`                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Applications             | `GET /connect/applications`, `GET /organizations/{organization_id}/authorized_applications`, `GET /user_management/users/{user_id}/authorized_applications`, `GET /user_management/authkit_oauth_resources`                                                                                                                                                                                                                                                                                                                                                                                        |
+| Webhooks                 | `GET /webhook_endpoints`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Events                   | `GET /events`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Agent Auth               | `GET /agents/blueprints`, `GET /agents/instances`, `GET /agents/sessions`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 ## Not-Found Responses
 

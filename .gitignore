@@ -4,6 +4,8 @@ coverage
 .DS_Store
 *.bun-build
 
+.env
+
 # Beads / Dolt files (added by bd init)
 .dolt/
 *.db

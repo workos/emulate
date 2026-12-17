@@ -2,7 +2,7 @@
  * Seeding directories. Production connects a directory through the dashboard, so there is
  * no POST route to emulate and seeding is the only way to create one. A directory joins its
  * organization by name — the same key `connections` uses — and its users join the
- * directory's own groups by name, since group ids are generated at startup.
+ * directory's own groups by name, since a group's id is generated at startup unless pinned.
  */
 import { describe, it, expect, afterEach } from 'bun:test';
 import { createEmulator, type Emulator } from '../index.js';
@@ -451,7 +451,7 @@ describe('Seeding directories', () => {
       method: 'DELETE',
       headers: auth(emulator.apiKey),
     });
-    expect(res.status).toBe(204);
+    expect(res.status).toBe(202);
     expect((await get(`${emulator.url}/directories`, emulator.apiKey)).data).toHaveLength(0);
 
     const evts = await get(`${emulator.url}/events?events[]=dsync.deleted`, emulator.apiKey);

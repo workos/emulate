@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'bun:test';
 import { createServer, type ApiKeyMap } from '../../core/index.js';
 import { workosPlugin } from '../index.js';
+import { wrongTotpCode } from '../totp.test-utils.js';
 
 const apiKeys: ApiKeyMap = { sk_test_org: { environment: 'test' } };
 const headers = { Authorization: 'Bearer sk_test_org', 'Content-Type': 'application/json' };
@@ -83,7 +84,7 @@ describe('Legacy MFA routes', () => {
     // answers a wrong one as a verification that ran and said no, not as an error.
     const verifyRes = await req(`/auth/challenges/${challenge.id}/verify`, {
       method: 'POST',
-      body: JSON.stringify({ code: '000000' }),
+      body: JSON.stringify({ code: wrongTotpCode(factor.totp.secret) }),
     });
     expect(verifyRes.status).toBe(201);
     expect(await json(verifyRes)).toMatchObject({ valid: false, challenge: { id: challenge.id } });

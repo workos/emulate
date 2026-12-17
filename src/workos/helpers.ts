@@ -1,4 +1,4 @@
-import { randomBytes, randomInt, createHash } from 'node:crypto';
+import { randomBytes, randomInt, createHash, createHmac } from 'node:crypto';
 import { isIPv6 } from 'node:net';
 import { domainToASCII } from 'node:url';
 import {
@@ -62,6 +62,7 @@ import type {
   WorkOSDirectoryUser,
   WorkOSDirectoryGroup,
   WorkOSAuditLogAction,
+  WorkOSAuditLogSchema,
   WorkOSAuditLogExport,
   WorkOSFeatureFlag,
   WorkOSConnectApplication,
@@ -168,6 +169,9 @@ export function formatMembership(m: WorkOSOrganizationMembership, ws: WorkOSStor
   const roles = membershipRoleSlugs(ws, m).map((slug) => ({ slug }));
   return {
     ...formatEntity(m),
+    // Production names the organization on REST memberships (the SDK maps it to
+    // `organizationName`); the event and group-member shapes do not carry it.
+    organization_name: ws.organizations.get(m.organization_id)?.name,
     role: roles[0],
     roles,
     directory_managed: m.directory_managed ?? false,
@@ -426,8 +430,85 @@ export function newTotp(issuer: string, user: string, secret?: string): WorkOSAu
   };
 }
 
+/** RFC 4648 Base32 (no padding needed), the encoding authenticator apps take a TOTP secret in. */
+export function base32Decode(secret: string): Buffer {
+  const clean = secret.toUpperCase().replace(/=+$/, '');
+  const bytes: number[] = [];
+  let bits = 0;
+  let value = 0;
+  for (const char of clean) {
+    const index = BASE32_ALPHABET.indexOf(char);
+    if (index < 0) throw new Error(`Invalid Base32 character: ${char}`);
+    value = (value << 5) | index;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+/** Production's TOTP parameters: otplib's authenticator defaults, with a window of one step. */
+export const TOTP_STEP_SECONDS = 30;
+export const TOTP_DIGITS = 6;
+export const TOTP_WINDOW_STEPS = 1;
+
+/**
+ * The RFC 6238 code for `secret` at `at` (milliseconds): HMAC-SHA1 over the step counter,
+ * dynamically truncated to six digits — what otplib's `authenticator.generate` computes for the
+ * secret the enrollment returned, and what an authenticator app shows for its QR code.
+ */
+export function totpCode(secret: string, at = Date.now()): string {
+  const counter = Math.floor(at / 1000 / TOTP_STEP_SECONDS);
+  const message = Buffer.alloc(8);
+  message.writeBigUInt64BE(BigInt(counter));
+  const digest = createHmac('sha1', base32Decode(secret)).update(message).digest();
+  const offset = digest[digest.length - 1]! & 0x0f;
+  const binary =
+    ((digest[offset]! & 0x7f) << 24) |
+    ((digest[offset + 1]! & 0xff) << 16) |
+    ((digest[offset + 2]! & 0xff) << 8) |
+    (digest[offset + 3]! & 0xff);
+  return String(binary % 10 ** TOTP_DIGITS).padStart(TOTP_DIGITS, '0');
+}
+
+/**
+ * Whether `code` is the secret's code for the current step or one either side of it, the drift
+ * production's `TotpAuthenticator` allows (`window: 1`). A malformed secret matches nothing.
+ */
+export function totpCodeMatches(secret: string, code: string, at = Date.now()): boolean {
+  if (!/^\d{6}$/.test(code)) return false;
+  try {
+    for (let drift = -TOTP_WINDOW_STEPS; drift <= TOTP_WINDOW_STEPS; drift++) {
+      if (totpCode(secret, at + drift * TOTP_STEP_SECONDS * 1000) === code) return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+/**
+ * Verify a code against an authentication challenge the way production does: a TOTP code
+ * computed from the factor's secret verifies, so a client with otplib or an authenticator app
+ * completes enrollment and the mfa-totp grant. The code the emulator stored on the challenge at
+ * its creation verifies too, as the convenience for tests that read it off the store. Either
+ * way the verdict and the failures around it — already used, locked, expired, three misses —
+ * come from the one-time-code rules.
+ */
+export function verifyChallengeCode(
+  ws: WorkOSStore,
+  challenge: WorkOSAuthenticationChallenge,
+  code: string,
+): OneTimeCodeOutcome {
+  const factor = ws.authFactors.get(challenge.factor_id);
+  const derived = factor?.type === 'totp' && totpCodeMatches(factor.totp.secret, code);
+  return verifyOneTimeCode(ws.authChallenges, challenge, derived ? challenge.code : code);
+}
+
 // ponytail: a valid 1×1 PNG, not a scannable code — the spec requires the field and SDKs require a
-// string, and the emulator never checks a real TOTP code. Add a QR encoder if a consumer's UI
+// string. Add a QR encoder if a consumer's UI
 // test needs to scan it; `uri` already carries everything the code would.
 const TOTP_QR_CODE =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
@@ -501,6 +582,39 @@ export function generateCode(): string {
 export function isEmailShaped(value: string): boolean {
   const at = value.indexOf('@');
   return at > 0 && at === value.lastIndexOf('@') && at < value.length - 1 && !/\s/.test(value);
+}
+
+/**
+ * Whether a string is an email address by production's rule — validator.js `isEmail` with its
+ * defaults, which the authenticate DTOs apply through `IsEmail` (`is-email.validator.ts`): a
+ * dot-atom or quoted local part of at most 64 characters, then a fully qualified domain whose labels carry
+ * letters, digits and inner hyphens only (no underscore, no empty label, no trailing dot) and
+ * whose last label is an alphabetic TLD of two or more characters. Stricter than `isEmailShaped`,
+ * which is the bar for storing an address; this one is the bar for a 422 on the wire.
+ */
+export function isValidEmail(value: string): boolean {
+  if (value.length > 254) return false;
+  const at = value.lastIndexOf('@');
+  if (at <= 0 || at === value.length - 1) return false;
+  const local = value.slice(0, at);
+  const domain = value.slice(at + 1);
+  if (local.length > 64) return false;
+  if (local.startsWith('"') && local.endsWith('"') && local.length >= 2) {
+    // A quoted local part: `"john doe"@example.org` is valid, with backslash escapes inside.
+    // Inside the quotes, anything but a bare quote or backslash, or a backslash escape.
+    if (!/^([^"\\]|\\.)*$/.test(local.slice(1, -1))) return false;
+  } else {
+    const localPart = /^[a-z\d!#$%&'*+\-/=?^_`{|}~\u00A1-\uFFFF]+$/i;
+    if (!local.split('.').every((part) => localPart.test(part))) return false;
+  }
+  const labels = domain.split('.');
+  if (labels.length < 2) return false;
+  const tld = labels[labels.length - 1]!;
+  if (!/^([a-z\u00A1-\u00A8\u00AA-\uD7FF\uF900-\uFDCF\uFDF0-\uFFEF]{2,}|xn[a-z0-9-]{2,})$/i.test(tld)) return false;
+  return labels.every(
+    (label) =>
+      label.length > 0 && label.length <= 63 && /^[a-z\u00a1-\uffff0-9-]+$/i.test(label) && !/^-|-$/.test(label),
+  );
 }
 
 /** Why a supplied `email` cannot be used, kept apart so a caller can report which one happened. */
@@ -771,8 +885,38 @@ export function oneTimeCodeError(outcome: Exclude<OneTimeCodeOutcome, 'valid'>, 
   }
 }
 
+/**
+ * `status` is required by the spec and read unconditionally by generated SDKs (workos-php throws
+ * on a connection without it). It is deprecated in favor of `state`, and production derives it in
+ * `ConnectionsSerializer`: a `validating` connection is `linked` alongside an `active` one, and
+ * only `inactive` — with `deleting` and `requires_type`, which the emulator does not model — is
+ * `unlinked`. A new state has to pick a side here.
+ */
+const CONNECTION_STATUSES: Record<WorkOSConnection['state'], 'linked' | 'unlinked'> = {
+  active: 'linked',
+  validating: 'linked',
+  inactive: 'unlinked',
+};
+
+/** `external_key` belongs to the connection event payloads, not to the REST Connection object. */
+const CONNECTION_EXCLUDE = new Set([...INTERNAL_FIELDS, 'external_key']);
+
 export function formatConnection(conn: WorkOSConnection): Record<string, unknown> {
-  return formatEntity(conn);
+  return { ...formatEntity(conn, { exclude: CONNECTION_EXCLUDE }), status: CONNECTION_STATUSES[conn.state] };
+}
+
+/**
+ * The `data` of a `connection.activated` or `connection.deactivated` event: the Connection object
+ * plus the `external_key` the event catalog requires. `connection.deleted` carries neither the
+ * external key nor the rest of the legacy fields, and stays on `formatConnection`.
+ */
+export function formatConnectionEvent(conn: WorkOSConnection): Record<string, unknown> {
+  return { ...formatConnection(conn), external_key: conn.external_key };
+}
+
+/** An opaque per-connection key; production mints a 25-character token for the same purpose. */
+export function newConnectionExternalKey(): string {
+  return randomBytes(12).toString('base64url');
 }
 
 /**
@@ -803,6 +947,55 @@ export function organizationSsoConnections(ws: WorkOSStore, organizationId: stri
   return ws.connections
     .findBy('organization_id', organizationId)
     .filter((cn) => countsTowardConnectionLimit(cn.connection_type));
+}
+
+/**
+ * The organization hosted AuthKit sends this sign-in to for SSO, or null when it stays on the
+ * hosted flow. Production's order, once the email is known:
+ *
+ * 1. An organization whose domain policy covers the email's domain decides, whatever organization
+ *    the request selected and whether or not the person is a member.
+ * 2. Otherwise a selected organization decides for its members, and for nobody else: production
+ *    branches on the selection before it looks the email up, so a selection the person is not a
+ *    member of ends the search rather than falling through to rule 3.
+ * 3. With no organization selected, the one organization that verified the domain and holds the
+ *    person as an active member decides.
+ *
+ * "Decides" means its `require_sso` setting applies: an organization that allows other methods
+ * keeps the hosted flow, and so does one with no SSO connection to send anyone to.
+ */
+export function ssoRequiredOrganization(
+  ws: WorkOSStore,
+  email: string,
+  selectedOrganizationId: string | null,
+): string | null {
+  const domain = email
+    .slice(email.lastIndexOf('@') + 1)
+    .trim()
+    .toLowerCase();
+  const verifiedBy = new Set(
+    ws.organizationDomains
+      .all()
+      .filter((d) => d.state === 'verified' && d.domain.toLowerCase() === domain)
+      .map((d) => d.organization_id),
+  );
+  const enforced = (organizationId: string): string | null => {
+    const org = ws.organizations.get(organizationId);
+    return org?.require_sso === true && organizationSsoConnections(ws, org.id).length > 0 ? org.id : null;
+  };
+
+  // The policy holds only while the domain is still verified: one deleted over the API takes its
+  // policy with it.
+  const governing = [...verifiedBy].find((id) => ws.organizations.get(id)?.domain_policy?.includes(domain));
+  if (governing) return enforced(governing);
+
+  const user = findUserByEmail(ws, email);
+  const memberOf = user ? activeOrganizationsFor(ws, user.id).map((o) => o.id) : [];
+  if (selectedOrganizationId) {
+    return memberOf.includes(selectedOrganizationId) ? enforced(selectedOrganizationId) : null;
+  }
+  const verifiedMemberships = memberOf.filter((id) => verifiedBy.has(id));
+  return verifiedMemberships.length === 1 ? enforced(verifiedMemberships[0]) : null;
 }
 
 /**
@@ -1531,6 +1724,27 @@ export function formatRole(role: WorkOSRole, ws: WorkOSStore): Record<string, un
   };
 }
 
+/**
+ * The `data` of an environment-role event (`role.created`, `role.updated`, and
+ * `role.deleted` before `permissions` is removed). The event catalog lists
+ * `object`, `slug`, `resource_type_slug`, `permissions`, `created_at` and
+ * `updated_at`. `permissions` is always present, including `[]`. The REST Role
+ * (`id`, `name`, `description`, `type`, `organization_id`, `is_default_role`,
+ * `priority`) stays on `formatRole`. Organization-role events keep `formatRole`
+ * as well; they are a separate catalog object.
+ */
+export function formatEnvironmentRoleEvent(role: WorkOSRole, ws: WorkOSStore): Record<string, unknown> {
+  const full = formatRole(role, ws);
+  return {
+    object: full.object,
+    slug: full.slug,
+    resource_type_slug: full.resource_type_slug,
+    permissions: full.permissions,
+    created_at: full.created_at,
+    updated_at: full.updated_at,
+  };
+}
+
 export function formatPermission(p: WorkOSPermission): Record<string, unknown> {
   return {
     ...formatEntity(p),
@@ -1655,6 +1869,18 @@ export function formatDirectoryGroup(g: WorkOSDirectoryGroup): Record<string, un
 
 export function formatAuditLogAction(a: WorkOSAuditLogAction): Record<string, unknown> {
   return formatEntity(a);
+}
+
+/** The spec's `AuditLogSchemaJson`: `actor` and `metadata` only when the schema defines them. */
+export function formatAuditLogSchema(s: WorkOSAuditLogSchema): Record<string, unknown> {
+  return {
+    object: 'audit_log_schema',
+    version: s.version,
+    ...(s.actor !== undefined && { actor: s.actor }),
+    targets: s.targets,
+    ...(s.metadata !== undefined && { metadata: s.metadata }),
+    created_at: s.created_at,
+  };
 }
 
 export function formatAuditLogExport(ex: WorkOSAuditLogExport): Record<string, unknown> {

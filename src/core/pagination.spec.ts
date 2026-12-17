@@ -89,6 +89,24 @@ describe('cursorPaginate', () => {
     expect(result.data.map((i) => i.name)).toEqual(['item-1', 'item-2', 'item-3', 'item-4']);
   });
 
+  it('pages backwards from the page adjacent to the cursor', () => {
+    const items = makeItems(10);
+    const opts = { limit: 3, order: 'asc' as const };
+    const names = (r: { data: { name: string }[] }) => r.data.map((i) => i.name);
+
+    const p1 = cursorPaginate(items, opts);
+    const p2 = cursorPaginate(items, { ...opts, after: p1.list_metadata.after! });
+    const p3 = cursorPaginate(items, { ...opts, after: p2.list_metadata.after! });
+
+    const back2 = cursorPaginate(items, { ...opts, before: p3.list_metadata.before! });
+    expect(names(back2)).toEqual(names(p2));
+    expect(back2.list_metadata).toEqual(p2.list_metadata);
+
+    const back1 = cursorPaginate(items, { ...opts, before: back2.list_metadata.before! });
+    expect(names(back1)).toEqual(names(p1));
+    expect(back1.list_metadata).toEqual(p1.list_metadata);
+  });
+
   it('applies filter before pagination', () => {
     const result = cursorPaginate(makeItems(20), {
       filter: (item) => parseInt(item.name.split('-')[1]) % 2 === 0,

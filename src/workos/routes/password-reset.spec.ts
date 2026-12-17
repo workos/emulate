@@ -155,7 +155,13 @@ describe('Password reset routes', () => {
     const authRes = await app.request('/user_management/authenticate', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ grant_type: 'password', email: 'reset@test.com', password: 'an even better passphrase' }),
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: 'sk_test_pwreset',
+        grant_type: 'password',
+        email: 'reset@test.com',
+        password: 'an even better passphrase',
+      }),
     });
     expect(authRes.status).toBe(200);
   });
@@ -232,7 +238,13 @@ describe('Password reset routes', () => {
         body: JSON.stringify(body),
       });
     const signedIn = await json(
-      await authenticate({ grant_type: 'password', email: user.email, password: 'correct-horse-battery' }),
+      await authenticate({
+        client_id: 'client_test',
+        client_secret: 'sk_test_pwreset',
+        grant_type: 'password',
+        email: user.email,
+        password: 'correct-horse-battery',
+      }),
     );
     expect(signedIn.refresh_token).toBeDefined();
     const ws = getWorkOSStore(store);
@@ -265,10 +277,17 @@ describe('Password reset routes', () => {
     expect(ws.sessions.findBy('user_id', user.id)).toHaveLength(0);
     expect(eventsNamed('session.revoked')).toHaveLength(1);
     expect(ws.agentInstanceSessions.get(delegated.id)!.revoked_at).not.toBeNull();
-    const refreshed = await authenticate({ grant_type: 'refresh_token', refresh_token: signedIn.refresh_token });
+    const refreshed = await authenticate({
+      client_id: 'client_test',
+      client_secret: 'sk_test_pwreset',
+      grant_type: 'refresh_token',
+      refresh_token: signedIn.refresh_token,
+    });
     expect(refreshed.status).toBe(400);
     expect((await json(refreshed)).error).toBe('invalid_grant');
     const oldPassword = await authenticate({
+      client_id: 'client_test',
+      client_secret: 'sk_test_pwreset',
       grant_type: 'password',
       email: user.email,
       password: 'correct-horse-battery',

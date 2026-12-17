@@ -1,5 +1,87 @@
 # Changelog
 
+## [0.23.0](https://github.com/workos/emulate/compare/v0.22.0...v0.23.0) (2026-12-14)
+
+
+### Features
+
+* **hooks:** add delayMs to make a route slow ([#232](https://github.com/workos/emulate/issues/232)) ([24605f1](https://github.com/workos/emulate/commit/24605f1e0f1cfbffdd189119e0176dbcba4c505a))
+
+
+### Bug Fixes
+
+* **authorization:** stamp a role's updated_at when its permissions change ([#229](https://github.com/workos/emulate/issues/229)) ([dd32670](https://github.com/workos/emulate/commit/dd326702002bd14d9f7d32f50eec8b579ec57962))
+* **roles:** match environment role events to the event catalog ([#230](https://github.com/workos/emulate/issues/230)) ([94dbdd1](https://github.com/workos/emulate/commit/94dbdd1636350fbf3a2c975c940b69f841d8616a))
+
+## [0.22.0](https://github.com/workos/emulate/compare/v0.21.0...v0.22.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* **auth:** check client credentials, validate the body, verify real TOTP codes ([#223](https://github.com/workos/emulate/issues/223))
+
+### Features
+
+* **seed:** pin directory, directory group and directory user ids ([#225](https://github.com/workos/emulate/issues/225)) ([cc41900](https://github.com/workos/emulate/commit/cc41900769753dd0e9d21b6d4acfe3adcc6896bd))
+
+
+### Bug Fixes
+
+* **auth:** check client credentials, validate the body, verify real TOTP codes ([#223](https://github.com/workos/emulate/issues/223)) ([cf6477c](https://github.com/workos/emulate/commit/cf6477cea4e26efbfaa8e2432acd7ad455ddef2e))
+* **authorization:** list and remove a membership's organization-level roles as role assignments ([#220](https://github.com/workos/emulate/issues/220)) ([9854992](https://github.com/workos/emulate/commit/985499231aed384a7a67caafbb59e8f08d8a2f1d))
+* **metadata:** merge metadata on PUT and remove keys set to null ([#221](https://github.com/workos/emulate/issues/221)) ([09f7167](https://github.com/workos/emulate/commit/09f7167ea5059b7b54f464fbcf125e533bf5102a))
+* **oauth:** add client_id claim to client_credentials tokens ([#218](https://github.com/workos/emulate/issues/218)) ([268c577](https://github.com/workos/emulate/commit/268c57706a652664cfddbb0bf85bd09daa09d317))
+* **pagination:** return the items next to the cursor when paging with before ([#226](https://github.com/workos/emulate/issues/226)) ([14fcd38](https://github.com/workos/emulate/commit/14fcd3808956cd7151e29239471d080093230cc3))
+* **query:** refuse limit and order values production refuses ([#222](https://github.com/workos/emulate/issues/222)) ([c6934aa](https://github.com/workos/emulate/commit/c6934aa3d041754b869ef001788537a86538d5a8))
+
+## [0.21.0](https://github.com/workos/emulate/compare/v0.20.1...v0.21.0) (2026-11-25)
+
+
+### Features
+
+* **authorization:** support PATCH for membership role assignments ([#212](https://github.com/workos/emulate/issues/212)) ([b3ab646](https://github.com/workos/emulate/commit/b3ab64642b06b829c52c35f5c51093b8252f00dd))
+
+
+### Bug Fixes
+
+* **audit-logs:** answer createSchema with the created schema, and list schemas ([#206](https://github.com/workos/emulate/issues/206)) ([96800ec](https://github.com/workos/emulate/commit/96800ec8468df0c00c4aa2c8eb5681f0aca802c5))
+* **authorization:** answer a repeated role assignment with the one already held ([#210](https://github.com/workos/emulate/issues/210)) ([c0963fa](https://github.com/workos/emulate/commit/c0963fa4d3d173874b528a07edb6de36b5d22458))
+* **authorization:** serve delete by organization, type and external id ([#209](https://github.com/workos/emulate/issues/209)) ([20b7954](https://github.com/workos/emulate/commit/20b79545282f33b6139525257d010e62bf155602))
+* **connections:** return the spec-required status on connection objects ([#198](https://github.com/workos/emulate/issues/198)) ([166442e](https://github.com/workos/emulate/commit/166442e3be6b52af3cda34341b3c37a3f40f42a4))
+* **memberships:** include organization_name on membership responses ([#205](https://github.com/workos/emulate/issues/205)) ([2052b91](https://github.com/workos/emulate/commit/2052b91b1b445e06bdaacb64f1acfa74d525a5be))
+* **sso:** accept form-encoded bodies on POST /sso/token ([#216](https://github.com/workos/emulate/issues/216)) ([31f5aeb](https://github.com/workos/emulate/commit/31f5aeb02841e97cf9de43809afcf4a44c786155))
+
+## [0.20.1](https://github.com/workos/emulate/compare/v0.20.0...v0.20.1) (2026-11-17)
+
+
+### Bug Fixes
+
+* **docker:** pin the runtime image to Node 22.23.5 ([#203](https://github.com/workos/emulate/issues/203)) ([5515d07](https://github.com/workos/emulate/commit/5515d07706574454d4b0523ac2840e5f5caeb0f5))
+
+## [0.20.0](https://github.com/workos/emulate/compare/v0.19.1...v0.20.0) (2026-11-11)
+
+
+### Features
+
+* **auth:** apply organization and domain SSO policies on hosted sign-in ([#195](https://github.com/workos/emulate/issues/195)) ([2285724](https://github.com/workos/emulate/commit/2285724944acb144066f1d5947c55acce2e5444f))
+* **sso:** Support S256 PKCE on the standalone SSO endpoints ([#192](https://github.com/workos/emulate/issues/192)) ([c1f91c7](https://github.com/workos/emulate/commit/c1f91c7b180608e67710442a46a776ff76fad832))
+
+
+### Bug Fixes
+
+* **deletes:** answer deletes with production's statuses ([#194](https://github.com/workos/emulate/issues/194)) ([d46330a](https://github.com/workos/emulate/commit/d46330a670c88173afc89f7bbff04743d2cd893a))
+* **groups:** reject unknown membership list query parameters ([#190](https://github.com/workos/emulate/issues/190)) ([9bf8c97](https://github.com/workos/emulate/commit/9bf8c97beb35099ca8223efe328d9eaa160b5aba))
+* **memberships:** refuse to delete a directory-managed membership, as production does ([#191](https://github.com/workos/emulate/issues/191)) ([a703c2b](https://github.com/workos/emulate/commit/a703c2b290b9604a21122383844e61c7275596c1))
+* **query:** reject unknown query parameters wherever production does ([#196](https://github.com/workos/emulate/issues/196)) ([ed549e9](https://github.com/workos/emulate/commit/ed549e96755d4fd06f3ed4a7bae200595df28316))
+
+## [0.19.1](https://github.com/workos/emulate/compare/v0.19.0...v0.19.1) (2026-11-05)
+
+
+### Bug Fixes
+
+* **events:** return events oldest first, as production does ([#183](https://github.com/workos/emulate/issues/183)) ([0adb4e2](https://github.com/workos/emulate/commit/0adb4e277ca1e33cccced4573298ffd7b01de765))
+* **feature-flags:** serve the v2 SDK poll payload ([#184](https://github.com/workos/emulate/issues/184)) ([9d7a3fd](https://github.com/workos/emulate/commit/9d7a3fd8ad82fda2356bea866863e94f7e624886))
+
 ## [0.19.0](https://github.com/workos/emulate/compare/v0.18.0...v0.19.0) (2026-11-02)
 
 

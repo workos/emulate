@@ -437,7 +437,7 @@ describe('Authorization org role routes', () => {
     // Deleting the membership itself (not its group link) leaves the link pointing at nothing,
     // which must not count as the group still holding the role.
     expect((await req(`/user_management/organization_memberships/${membership.id}`, { method: 'DELETE' })).status).toBe(
-      204,
+      200,
     );
     expect((await req(`/authorization/organizations/${org.id}/roles/org-ghosted`, { method: 'DELETE' })).status).toBe(
       204,
@@ -621,5 +621,44 @@ describe('Authorization org role routes', () => {
       message: "Permission not found: 'org-nope'.",
       code: 'invalid_permission_slug',
     });
+  });
+
+  it('stamps updated_at when an organization role loses a permission', async () => {
+    const org = await createOrg('Stamp Org');
+    await req('/authorization/permissions', {
+      method: 'POST',
+      body: JSON.stringify({ slug: 'org-drop', name: 'Drop' }),
+    });
+    const created = await json(await createOrgRole(org.id, { slug: 'org-editor', name: 'Editor' }));
+    await req(`/authorization/organizations/${org.id}/roles/org-editor/permissions`, {
+      method: 'PUT',
+      body: JSON.stringify({ permissions: ['org-drop'] }),
+    });
+    const stamped = '2020-01-01T00:00:00.000Z';
+    getWorkOSStore(store).roles.updateSilent(created.id, { updated_at: stamped });
+
+    const res = await req(`/authorization/organizations/${org.id}/roles/org-editor/permissions/org-drop`, {
+      method: 'DELETE',
+    });
+    expect(res.status).toBe(200);
+    const body = await json(res);
+    expect(body.permissions).toEqual([]);
+    expect(Date.parse(body.updated_at)).toBeGreaterThan(Date.parse(stamped));
+
+    const updated = getWorkOSStore(store).events.findBy('event', 'organization_role.updated');
+    expect(updated.at(-1)!.data).toMatchObject({
+      slug: 'org-editor',
+      permissions: [],
+      updated_at: body.updated_at,
+    });
+
+    // A permission the role does not hold is still a no-op: the stamp stays put.
+    const again = await json(
+      await req(`/authorization/organizations/${org.id}/roles/org-editor/permissions/org-drop`, {
+        method: 'DELETE',
+      }),
+    );
+    expect(again.updated_at).toBe(body.updated_at);
+    expect(getWorkOSStore(store).events.findBy('event', 'organization_role.updated')).toHaveLength(updated.length);
   });
 });

@@ -41,6 +41,7 @@ describe('Seeding organization entitlements', () => {
         email: 'alice@acme.com',
         password: 'test123',
         client_id: 'client_test',
+        client_secret: emulator.apiKey,
       }),
     });
     expect(res.status).toBe(200);

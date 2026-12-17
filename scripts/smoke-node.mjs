@@ -68,9 +68,13 @@ try {
   assert.equal(webhook.body.data.id, user.id);
   verifyWebhookSignature(webhook.signature, webhook.rawBody);
 
+  // The grant names its client and proves it with the environment's API key, as production
+  // requires; the bearer header alone does not stand in for the secret.
   const authResponse = await api('/user_management/authenticate', {
     method: 'POST',
     body: JSON.stringify({
+      client_id: 'client_test_default',
+      client_secret: emulator.apiKey,
       grant_type: 'password',
       email,
       password: 'correct horse battery staple',

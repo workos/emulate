@@ -7,7 +7,6 @@ import {
   validateBody,
 } from '../authorization-validation.js';
 import {
-  emitRolePermissionsUpdated,
   findOrgRole,
   generateRoleSlug,
   requireOrgRole,
@@ -15,6 +14,7 @@ import {
   resolvePrimaryRole,
   roleHasAssignments,
   rolesApplyingTo,
+  stampRoleUpdatedAt,
 } from '../role-helpers.js';
 
 function requireOrganization(ws: WorkOSStore, orgId: string): void {
@@ -130,7 +130,7 @@ export function authorizationOrgRoleRoutes(ctx: RouteContext): void {
   // Org-specific: remove a single permission from a role. An unknown permission is a 404;
   // one the role does not hold is a no-op that still answers with the role, and emits nothing.
   app.delete(`${prefix}/:slug/permissions/:permissionSlug`, (c) => {
-    const role = requireOrgRole(ws, c.req.param('orgId'), c.req.param('slug'));
+    let role = requireOrgRole(ws, c.req.param('orgId'), c.req.param('slug'));
 
     const permissionSlug = c.req.param('permissionSlug');
     const perm = ws.permissions.findOneBy('slug', permissionSlug);
@@ -146,7 +146,7 @@ export function authorizationOrgRoleRoutes(ctx: RouteContext): void {
     const rp = ws.rolePermissions.findBy('role_id', role.id).find((rp) => rp.permission_id === perm.id);
     if (rp) {
       ws.rolePermissions.delete(rp.id);
-      emitRolePermissionsUpdated(store, ws, role);
+      role = stampRoleUpdatedAt(ws, role);
     }
     // The spec answers with the updated role, not an empty 204.
     return c.json(formatRole(role, ws));

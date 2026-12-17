@@ -21,36 +21,38 @@ in [Seed data](docs/seeding.md).
 
 <!-- gen:supported:begin -->
 
-The emulator implements **209 of 266** endpoints in the WorkOS OpenAPI spec (`@workos/openapi-spec@0.133.0`) (**78.6%**).
+The emulator implements **213 of 308** endpoints in the WorkOS OpenAPI spec (`@workos/openapi-spec@0.209.0`) (**69.2%**).
 
 | Feature                                                               | Read     | Write    | Set up                         |
 | --------------------------------------------------------------------- | -------- | -------- | ------------------------------ |
 | [Organizations](docs/behavior.md#organizations)                       | ✅ 6/6   | ✅ 10/10 | ✅ seed `organizations`        |
-| [User Management](docs/behavior.md#user-management)                   | ⚠️ 8/11  | ⚠️ 7/13  | ✅ seed `users`                |
+| [User Management](docs/behavior.md#user-management)                   | ⚠️ 8/12  | ⚠️ 7/13  | ✅ seed `users`                |
 | [Authentication](docs/behavior.md#authentication)                     | ⚠️ 3/4   | ⚠️ 4/5   | ⚠️ API only                    |
 | [Organization Memberships](docs/behavior.md#organization-memberships) | ✅ 3/3   | ✅ 5/5   | ✅ seed `memberships`          |
-| [Groups](docs/behavior.md#groups)                                     | ✅ 3/3   | ✅ 5/5   | ✅ seed `groups`               |
+| [Groups](docs/behavior.md#groups)                                     | ✅ 3/3   | ⚠️ 5/6   | ✅ seed `groups`               |
 | [Invitations](docs/behavior.md#invitations)                           | ✅ 3/3   | ✅ 4/4   | ✅ seed `invitations`          |
 | [SSO](docs/behavior.md#sso)                                           | ⚠️ 5/8   | ⚠️ 4/11  | ✅ seed `connections`          |
-| [Directory Sync](docs/behavior.md#directory-sync)                     | ✅ 6/6   | ⚠️ 1/2   | ✅ seed `directories`          |
+| [Directory Sync](docs/behavior.md#directory-sync)                     | ⚠️ 6/10  | ⚠️ 1/2   | ✅ seed `directories`          |
 | [Multi-Factor Auth](docs/behavior.md#multi-factor-auth)               | ✅ 2/2   | ✅ 5/5   | ⚠️ API only                    |
-| [FGA / Authorization](docs/behavior.md#fga--authorization)            | ✅ 19/19 | ⚠️ 24/26 | ✅ seed `roles`, `permissions` |
-| [Audit Logs](docs/behavior.md#audit-logs)                             | ⚠️ 3/4   | ⚠️ 3/4   | ⚠️ API only                    |
-| [Vault](docs/behavior.md#vault)                                       | ✅ 5/5   | ⚠️ 3/6   | ⚠️ API only                    |
+| [FGA / Authorization](docs/behavior.md#fga--authorization)            | ✅ 19/19 | ⚠️ 26/28 | ✅ seed `roles`, `permissions` |
+| [Audit Logs](docs/behavior.md#audit-logs)                             | ✅ 4/4   | ⚠️ 3/4   | ⚠️ API only                    |
+| [Vault](docs/behavior.md#vault)                                       | ⚠️ 5/7   | ⚠️ 3/9   | ⚠️ API only                    |
 | [Feature Flags](docs/behavior.md#feature-flags)                       | ✅ 4/4   | ✅ 4/4   | ✅ seed `featureFlags`         |
 | [API Keys](docs/behavior.md#api-keys)                                 | ✅ 2/2   | ✅ 5/5   | ✅ seed `apiKeys`              |
-| [Pipes / Connected Apps](docs/behavior.md#pipes--connected-apps)      | ⚠️ 3/8   | ⚠️ 9/19  | ✅ seed `connectedAccounts`    |
+| [Pipes / Connected Apps](docs/behavior.md#pipes--connected-apps)      | ⚠️ 3/8   | ⚠️ 9/20  | ✅ seed `connectedAccounts`    |
 | [Applications](docs/behavior.md#applications)                         | ✅ 5/5   | ✅ 8/8   | ✅ seed `connectApplications`  |
 | [JWT Templates](docs/behavior.md#jwt-templates)                       | ✅ 1/1   | ✅ 1/1   | ✅ seed `jwtTemplate`          |
-| [Webhooks](docs/behavior.md#webhooks)                                 | ✅ 1/1   | ✅ 3/3   | ✅ seed `webhookEndpoints`     |
+| [Webhooks](docs/behavior.md#webhooks)                                 | ✅ 2/2   | ✅ 3/3   | ✅ seed `webhookEndpoints`     |
 | [Events](docs/behavior.md#events)                                     | ✅ 1/1   | —        | ✅ automatic                   |
-| [AuthKit Configuration](docs/behavior.md#authkit-configuration)       | ⚠️ 1/3   | ⚠️ 4/5   | ✅ seed `resourceIndicators`   |
+| [AuthKit Configuration](docs/behavior.md#authkit-configuration)       | ⚠️ 1/5   | ⚠️ 4/9   | ✅ seed `resourceIndicators`   |
 | [Admin Portal](docs/behavior.md#admin-portal)                         | —        | ⚠️ 1/2   | ⚠️ API only                    |
 | [Widgets](docs/behavior.md#widgets)                                   | —        | ✅ 1/1   | ⚠️ API only                    |
-| [Radar](docs/behavior.md#radar)                                       | —        | ⚠️ 1/4   | ⚠️ API only                    |
+| [Radar](docs/behavior.md#radar)                                       | ❌ 0/1   | ⚠️ 1/4   | ⚠️ API only                    |
 | [Agent Auth](docs/behavior.md#agent-auth)                             | ✅ 6/6   | ✅ 7/7   | ✅ seed `agentBlueprints`      |
-| Agent Registration                                                    | ❌ 0/1   | ❌ 0/3   | ❌ none                        |
+| Agent Registration                                                    | ❌ 0/2   | ❌ 0/3   | ❌ none                        |
 | Platform Teams                                                        | ❌ 0/1   | ❌ 0/1   | ❌ none                        |
+| Protected Resources                                                   | ❌ 0/4   | ❌ 0/10  | ❌ none                        |
+| Issuer Trusts                                                         | ❌ 0/2   | ❌ 0/3   | ❌ none                        |
 
 <!-- gen:supported:end -->
 

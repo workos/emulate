@@ -323,6 +323,50 @@ describe('Membership routes', () => {
     });
   });
 
+  describe('delete', () => {
+    // The API reference: a directory-managed membership cannot be deleted through this endpoint;
+    // Directory Sync removes it once the user leaves the directory.
+    let store: ReturnType<typeof createTestApp>['store'];
+
+    beforeEach(() => {
+      ({ app, store } = createTestApp());
+    });
+
+    async function membership(directoryManaged: boolean) {
+      const org = await createOrg('Delete Org');
+      const user = await createUser(`${directoryManaged ? 'managed' : 'manual'}@delete.test`);
+      const m = await json(
+        await req('/user_management/organization_memberships', {
+          method: 'POST',
+          body: JSON.stringify({ organization_id: org.id, user_id: user.id }),
+        }),
+      );
+      if (directoryManaged) {
+        getWorkOSStore(store).organizationMemberships.update(m.id, { directory_managed: true });
+      }
+      return m.id as string;
+    }
+
+    const deletedEvents = async () =>
+      (await json(await req('/events?events[]=organization_membership.deleted'))).data.length as number;
+
+    it('refuses to delete a directory-managed membership', async () => {
+      const id = await membership(true);
+      const res = await req(`/user_management/organization_memberships/${id}`, { method: 'DELETE' });
+      expect(res.status).toBe(422);
+      expect((await json(res)).code).toBe('organization_membership_directory_managed');
+      expect((await req(`/user_management/organization_memberships/${id}`)).status).toBe(200);
+      expect(await deletedEvents()).toBe(0);
+    });
+
+    it('deletes a membership that no directory manages', async () => {
+      const id = await membership(false);
+      const res = await req(`/user_management/organization_memberships/${id}`, { method: 'DELETE' });
+      expect(res.status).toBe(200);
+      expect((await req(`/user_management/organization_memberships/${id}`)).status).toBe(404);
+    });
+  });
+
   it('serializes directory_managed, roles, and the embedded user (WorkOS SDK contract)', async () => {
     const org = await createOrg('Contract Org');
     const user = await createUser('contract@test.com');
@@ -373,6 +417,47 @@ describe('Membership routes', () => {
     const list = await json(await req(`/user_management/organization_memberships?organization_id=${org.id}`));
     expect(list.data[0].directory_managed).toBe(false);
     expect(list.data[0].user.id).toBe(user.id);
+  });
+
+  it('names the organization on create, GET, list, and update responses', async () => {
+    const org = await createOrg('Named Org');
+    const user = await createUser('named@test.com');
+    const created = await json(
+      await req('/user_management/organization_memberships', {
+        method: 'POST',
+        body: JSON.stringify({ organization_id: org.id, user_id: user.id }),
+      }),
+    );
+    expect(created.organization_name).toBe('Named Org');
+
+    const got = await json(await req(`/user_management/organization_memberships/${created.id}`));
+    expect(got.organization_name).toBe('Named Org');
+
+    const list = await json(await req(`/user_management/organization_memberships?user_id=${user.id}`));
+    expect(list.data[0].organization_name).toBe('Named Org');
+
+    const updated = await json(
+      await req(`/user_management/organization_memberships/${created.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ role_slug: 'admin' }),
+      }),
+    );
+    expect(updated.organization_name).toBe('Named Org');
+  });
+
+  it('follows an organization rename', async () => {
+    const org = await createOrg('Old Name');
+    const user = await createUser('rename@test.com');
+    const created = await json(
+      await req('/user_management/organization_memberships', {
+        method: 'POST',
+        body: JSON.stringify({ organization_id: org.id, user_id: user.id }),
+      }),
+    );
+    await req(`/organizations/${org.id}`, { method: 'PUT', body: JSON.stringify({ name: 'New Name' }) });
+
+    const got = await json(await req(`/user_management/organization_memberships/${created.id}`));
+    expect(got.organization_name).toBe('New Name');
   });
 
   it('creates a membership holding several roles', async () => {
@@ -471,6 +556,7 @@ describe('Membership routes', () => {
     expect(event.data.role).toEqual({ slug: 'admin' });
     expect(event.data.roles).toEqual([{ slug: 'admin' }, { slug: 'guardian-analyst' }]);
     expect(event.data.user).toBeUndefined();
+    expect(event.data.organization_name).toBeUndefined();
   });
 
   it('rejects role_slug sent alongside role_slugs', async () => {

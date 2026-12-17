@@ -1121,7 +1121,12 @@ describe('AuthKit OAuth server', () => {
         await request('/user_management/authenticate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ grant_type: 'authorization_code', client_id: 'client_authkit', code }),
+          body: JSON.stringify({
+            grant_type: 'authorization_code',
+            client_id: 'client_authkit',
+            client_secret: 'sk_test_default',
+            code,
+          }),
         }),
       );
       expect(server.jwt.verify(auth.access_token).iss).toBe(`${baseUrl}/user_management/client_authkit`);

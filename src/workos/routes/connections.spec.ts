@@ -329,6 +329,33 @@ describe('Connection routes', () => {
     expect(getWorkOSStore(store).connections.all()).toHaveLength(4);
   });
 
+  it('filters connections by state before it pages them', async () => {
+    seedFromConfig(store, 'http://localhost:0', {
+      organizations: [{ name: 'Active A' }, { name: 'Inactive' }, { name: 'Active B' }, { name: 'Validating' }],
+      connections: [
+        { name: 'Active A SSO', organization: 'Active A' },
+        { name: 'Inactive SSO', organization: 'Inactive', state: 'inactive' },
+        { name: 'Active B SSO', organization: 'Active B' },
+        { name: 'Validating SSO', organization: 'Validating', state: 'validating' },
+      ],
+    });
+    const names = async (query: string) =>
+      (await json(await req(`/connections?${query}`))).data.map((c: any) => c.name).sort();
+
+    expect(await names('state=active')).toEqual(['Active A SSO', 'Active B SSO']);
+    expect(await names('state=inactive')).toEqual(['Inactive SSO']);
+    expect(await names('state=validating')).toEqual(['Validating SSO']);
+
+    // A page of one active connection skips the others, and its cursor leads to the next active one.
+    const first = await json(await req('/connections?state=active&limit=1'));
+    expect(first.data).toHaveLength(1);
+    expect(first.data[0].state).toBe('active');
+    const next = await json(await req(`/connections?state=active&limit=1&after=${first.list_metadata.after}`));
+    expect(next.data).toHaveLength(1);
+    expect(next.data[0].state).toBe('active');
+    expect(next.data[0].id).not.toBe(first.data[0].id);
+  });
+
   it('gets a connection by id', async () => {
     const org = await createOrg('Conn Org');
     const created = await json(await create({ name: 'Get Me', organization_id: org.id, saml_options: SAML_OPTIONS }));
@@ -336,6 +363,42 @@ describe('Connection routes', () => {
     const res = await req(`/connections/${created.id}`);
     expect(res.status).toBe(200);
     expect((await json(res)).name).toBe('Get Me');
+  });
+
+  // The spec requires `status` beside `state`, and generated SDKs read it unconditionally:
+  // workos-php's `Connection::fromArray()` throws a TypeError on a connection without it.
+  // Production's mapping (`ConnectionsSerializer`) counts a `validating` connection as `linked`.
+  it('reports the deprecated status beside the state, in responses and events', async () => {
+    seedFromConfig(store, 'http://localhost:0', {
+      organizations: [{ name: 'Active Org' }, { name: 'Inactive Org' }, { name: 'Validating Org' }],
+      connections: [
+        { name: 'Active SSO', organization: 'Active Org' },
+        { name: 'Inactive SSO', organization: 'Inactive Org', state: 'inactive' },
+        { name: 'Validating SSO', organization: 'Validating Org', state: 'validating' },
+      ],
+    });
+
+    const list = await json(await req('/connections'));
+    expect(Object.fromEntries(list.data.map((c: any) => [c.state, c.status]))).toEqual({
+      active: 'linked',
+      inactive: 'unlinked',
+      validating: 'linked',
+    });
+
+    const created = await json(
+      await create({ organization_id: (await createOrg('New Org')).id, saml_options: SAML_OPTIONS }),
+    );
+    expect(created.status).toBe('linked');
+    expect((await json(await req(`/connections/${created.id}`))).status).toBe('linked');
+
+    // `external_key` is an event-only legacy field: the REST object never carries it.
+    expect(created).not.toHaveProperty('external_key');
+    expect(list.data[0]).not.toHaveProperty('external_key');
+
+    const activated = getWorkOSStore(store)
+      .events.all()
+      .find((e) => e.event === 'connection.activated');
+    expect(activated?.data).toMatchObject({ status: 'linked', external_key: expect.any(String) });
   });
 
   it('deletes a connection', async () => {

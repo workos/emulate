@@ -107,7 +107,13 @@ describe('Auth factor routes', () => {
       app.request('/user_management/authenticate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ grant_type: 'password', email: 'mfa@test.com', password: 'a strong enough passphrase' }),
+        body: JSON.stringify({
+          client_id: 'client_test',
+          client_secret: 'sk_test_mfa',
+          grant_type: 'password',
+          email: 'mfa@test.com',
+          password: 'a strong enough passphrase',
+        }),
       });
     // No second factor to challenge yet: the sign-in completes.
     expect((await password()).status).toBe(200);

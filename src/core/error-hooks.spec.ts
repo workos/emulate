@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'bun:test';
 import { createServer, type ApiKeyMap } from './index.js';
 import { workosPlugin } from '../workos/index.js';
-import { addErrorHook, getErrorHooks, removeErrorHook } from './error-hooks.js';
+import { addErrorHook, cancelPendingDelays, getErrorHooks, removeErrorHook } from './error-hooks.js';
 import type { Store } from './store.js';
 
 const apiKeys: ApiKeyMap = { sk_test_hooks: { environment: 'test' } };
@@ -194,6 +194,117 @@ describe('Error hooks middleware', () => {
 
     const res = await req('/user_management/users');
     expect(res.status).toBe(422);
+  });
+});
+
+describe('Error hook delays', () => {
+  let app: ReturnType<typeof createTestApp>['app'];
+  let store: Store;
+
+  beforeEach(() => {
+    const result = createTestApp();
+    app = result.app;
+    store = result.store;
+  });
+
+  const req = (path: string, init?: RequestInit) => app.request(path, { headers, ...init });
+  const createUser = (init?: RequestInit) =>
+    req('/user_management/users', { method: 'POST', body: JSON.stringify({ email: 'slow@example.com' }), ...init });
+  const userCount = async () => ((await (await req('/user_management/users')).json()) as any).data.length;
+
+  /** A timer can fire a fraction of a millisecond early against `performance.now()`. */
+  const TIMER_SLACK_MS = 5;
+  const timed = async (request: Response | Promise<Response>) => {
+    const start = performance.now();
+    const res = await request;
+    return { res, elapsed: performance.now() - start };
+  };
+
+  it('delays the request and lets the route answer when the hook has no status', async () => {
+    addErrorHook(store, { method: 'POST', path: '/user_management/users', delayMs: 60 });
+
+    const { res, elapsed } = await timed(createUser());
+
+    expect(res.status).toBe(201);
+    expect(elapsed).toBeGreaterThanOrEqual(60 - TIMER_SLACK_MS);
+    expect(await userCount()).toBe(1);
+  });
+
+  it('delays the forced response when the hook has a status', async () => {
+    addErrorHook(store, { method: 'GET', path: '/user_management/users', status: 503, delayMs: 60 });
+
+    const { res, elapsed } = await timed(req('/user_management/users'));
+
+    expect(res.status).toBe(503);
+    expect(((await res.json()) as any).code).toBe('service_unavailable');
+    expect(elapsed).toBeGreaterThanOrEqual(60 - TIMER_SLACK_MS);
+  });
+
+  it('removes a delay hook when its count is exhausted', async () => {
+    addErrorHook(store, { method: 'GET', path: '/user_management/users', delayMs: 20, count: 1 });
+
+    expect((await req('/user_management/users')).status).toBe(200);
+    expect(getErrorHooks(store)).toHaveLength(0);
+  });
+
+  it('uses count in the order of arrival for requests in flight together', async () => {
+    addErrorHook(store, { method: 'GET', path: '/user_management/users', status: 503, delayMs: 40, count: 1 });
+
+    const [first, second] = await Promise.all([req('/user_management/users'), req('/user_management/users')]);
+
+    expect(first.status).toBe(503);
+    expect(second.status).toBe(200);
+  });
+
+  it('lets a delay hook win over a later error hook', async () => {
+    addErrorHook(store, { method: 'GET', path: '/user_management/users', delayMs: 10 });
+    addErrorHook(store, { method: 'GET', path: '/user_management/users', status: 500 });
+
+    expect((await req('/user_management/users')).status).toBe(200);
+  });
+
+  it('does not run the request when the client disconnects during the delay', async () => {
+    addErrorHook(store, { method: 'POST', path: '/user_management/users', delayMs: 10_000 });
+    const client = new AbortController();
+
+    const pending = timed(createUser({ signal: client.signal }));
+    client.abort();
+    const { res, elapsed } = await pending;
+
+    expect(res.status).toBe(503);
+    expect(elapsed).toBeLessThan(5_000);
+    removeErrorHook(store, getErrorHooks(store)[0].id);
+    expect(await userCount()).toBe(0);
+  });
+
+  it('does not run the request when the delay is canceled', async () => {
+    addErrorHook(store, { method: 'POST', path: '/user_management/users', delayMs: 10_000, count: 1 });
+
+    const pending = timed(createUser());
+    // The hook removes itself when the request reaches it, immediately before the delay starts.
+    while (getErrorHooks(store).length > 0) await new Promise((resolve) => setTimeout(resolve, 1));
+    cancelPendingDelays(store);
+    const { res, elapsed } = await pending;
+
+    expect(res.status).toBe(503);
+    expect(((await res.json()) as any).code).toBe('service_unavailable');
+    expect(elapsed).toBeLessThan(5_000);
+    expect(await userCount()).toBe(0);
+  });
+
+  it('requires a status or a delay', () => {
+    expect(() => addErrorHook(store, { method: 'GET', path: '/test' })).toThrow(
+      'Error hook validation failed: status or delayMs is required',
+    );
+  });
+
+  it('refuses a delay that is not a number of milliseconds in range', () => {
+    const message = 'Error hook validation failed: delayMs must be a number from 0 to 2147483647 if provided';
+    for (const delayMs of [-1, Number.NaN, Number.POSITIVE_INFINITY, 2_147_483_648, '100', null]) {
+      expect(() => addErrorHook(store, { method: 'GET', path: '/test', status: 500, delayMs: delayMs as any })).toThrow(
+        message,
+      );
+    }
   });
 });
 
