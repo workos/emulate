@@ -45,6 +45,9 @@ const SIGN_IN_FIELDS = [
   'code_challenge',
   'code_challenge_method',
   'client_id',
+  // Kept so the way back stays on the hosted flow: without it, an organization_id with an SSO
+  // connection sends GET /user_management/authorize to SSO.
+  'provider',
   'organization_id',
   'connect_request',
 ] as const;

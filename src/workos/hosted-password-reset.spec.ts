@@ -347,6 +347,101 @@ describe('Hosted password reset pages', () => {
   });
 });
 
+describe('Hosted password reset pages for an organization with SSO', () => {
+  // With provider=authkit, an organization_id only pre-selects the organization on the hosted
+  // flow. Without provider, an organization with an SSO connection sends the authorize endpoint to
+  // SSO, so every way back from the reset pages must keep provider.
+  const MEMBER = 'member@example.com';
+  let emulator: Emulator;
+  let orgId: string;
+
+  beforeAll(async () => {
+    emulator = await createEmulator({
+      port: 0,
+      interactiveAuth: { password: true },
+      seed: {
+        users: [{ email: MEMBER, password: OLD_PASSWORD, email_verified: true }],
+        organizations: [{ name: 'Acme', memberships: [{ email: MEMBER }] }],
+        connections: [
+          { name: 'Acme SAML', organization: 'Acme', connection_type: 'GenericSAML', domains: ['acme.test'] },
+        ],
+      },
+    });
+    orgId = getWorkOSStore(emulator.store).organizations.findOneBy('name', 'Acme')!.id;
+  });
+
+  afterAll(async () => {
+    await emulator.close();
+  });
+
+  const get = (path: string) => fetch(new URL(path, emulator.url), { redirect: 'manual' });
+  const post = (path: string, fields: Record<string, string>) =>
+    fetch(new URL(path, emulator.url), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(fields),
+      redirect: 'manual',
+    });
+  const actionOf = (html: string) => unescape(html.match(/<form method="POST" action="([^"]*)">/)?.[1] ?? '');
+  const redirectTo = (res: Response) => {
+    expect(res.status).toBe(302);
+    return new URL(res.headers.get('location') ?? '', emulator.url);
+  };
+  /** The authorize endpoint shows the hosted sign-in page, and does not send the browser to SSO. */
+  const expectHostedSignIn = async (target: URL) => {
+    expect(target.pathname).toBe('/user_management/authorize');
+    expect(target.searchParams.get('provider')).toBe('authkit');
+    expect(target.searchParams.get('organization_id')).toBe(orgId);
+    const res = await get(`${target.pathname}${target.search}`);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain('name="provider" value="authkit"');
+  };
+
+  it('sends the authorize endpoint to SSO without provider', async () => {
+    const res = await get(`/user_management/authorize?redirect_uri=${REDIRECT_URI}&organization_id=${orgId}`);
+    expect(redirectTo(res).pathname).toBe('/sso/authorize');
+  });
+
+  it('keeps provider=authkit from the sign-in through both reset steps and back', async () => {
+    const authorize = `/user_management/authorize?${new URLSearchParams({
+      provider: 'authkit',
+      organization_id: orgId,
+      redirect_uri: REDIRECT_URI,
+      state: 's1',
+    })}`;
+    const emailPage = await (await get(authorize)).text();
+    expect(hiddenFields(emailPage)).toMatchObject({ provider: 'authkit', organization_id: orgId });
+
+    const passwordStep = await (await post(actionOf(emailPage), { ...hiddenFields(emailPage), email: MEMBER })).text();
+    const resetHref = unescape(passwordStep.match(/<a class="switch" href="([^"]*)">Reset password<\/a>/)?.[1] ?? '');
+    expect(new URL(resetHref, emulator.url).searchParams.get('provider')).toBe('authkit');
+
+    const requestPage = await (await get(resetHref)).text();
+    expect(hiddenFields(requestPage)).toMatchObject({ provider: 'authkit', organization_id: orgId });
+    const back = unescape(requestPage.match(/<a class="switch" href="([^"]*)">Back to sign in<\/a>/)?.[1] ?? '');
+    await expectHostedSignIn(new URL(back, emulator.url));
+
+    const sent = redirectTo(await post(actionOf(requestPage), { ...hiddenFields(requestPage), email: MEMBER }));
+    expect(sent.searchParams.get('message')).toBe('reset_password_email_sent');
+    await expectHostedSignIn(sent);
+
+    const created = getWorkOSStore(emulator.store)
+      .events.all()
+      .filter((e) => e.event === 'password_reset.created')
+      .at(-1)!.data as { password_reset_url: string };
+    const resetPage = await (await fetch(created.password_reset_url)).text();
+    const updated = redirectTo(
+      await post(actionOf(resetPage), {
+        ...hiddenFields(resetPage),
+        new_password: NEW_PASSWORD,
+        password_match: NEW_PASSWORD,
+      }),
+    );
+    expect(updated.searchParams.get('message')).toBe('password_updated');
+    await expectHostedSignIn(updated);
+  });
+});
+
 describe('Hosted password reset pages behind a public URL with a path', () => {
   // A proxy serves the emulator at https://example.test/workos and strips /workos before it
   // forwards, so every path a browser is sent to must carry the prefix, and the emulator gets it

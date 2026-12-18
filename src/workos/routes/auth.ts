@@ -398,6 +398,12 @@ interface AuthorizeParams {
   clientId: string | null;
   /** Which organization the session should be scoped to, when the caller already knows. */
   organizationId: string | null;
+  /**
+   * The `provider` the authorize request named. Carried by every page so a link back to the
+   * authorize endpoint keeps the hosted flow: without it, an `organization_id` with an SSO
+   * connection would send the user to SSO instead.
+   */
+  provider: string | null;
   /** What the interactive password page submitted; null until the form reaches that step. */
   password: string | null;
   /** What a verification page submitted — the emailed or the authenticator code; null until the form reaches such a step. */
@@ -427,6 +433,7 @@ export function authRoutes(ctx: RouteContext): void {
     if (params.codeChallenge) fields.code_challenge = params.codeChallenge;
     if (params.codeChallengeMethod) fields.code_challenge_method = params.codeChallengeMethod;
     if (params.clientId) fields.client_id = params.clientId;
+    if (params.provider) fields.provider = params.provider;
     if (params.connectRequest) fields.connect_request = params.connectRequest;
     return fields;
   }
@@ -823,6 +830,7 @@ export function authRoutes(ctx: RouteContext): void {
     const loginHint = url.searchParams.get('login_hint');
     const clientId = connect ? connect.client_id : url.searchParams.get('client_id');
     const organizationId = url.searchParams.get('organization_id');
+    const provider = url.searchParams.get('provider');
 
     if (!redirectUri) {
       throw new WorkOSApiError(400, 'redirect_uri is required', 'invalid_request');
@@ -843,7 +851,7 @@ export function authRoutes(ctx: RouteContext): void {
     // connection, where production would refuse to initiate SSO: the hosted flow honoured
     // `organization_id` as a pre-selection before the selectors were routed, and suites written
     // against that keep working.
-    if (!connect && !url.searchParams.get('provider')) {
+    if (!connect && !provider) {
       const connectionId = url.searchParams.get('connection_id');
       const selector: Record<string, string> | null = connectionId
         ? { connection: connectionId }
@@ -869,6 +877,7 @@ export function authRoutes(ctx: RouteContext): void {
       if (codeChallenge) hiddenFields.code_challenge = codeChallenge;
       if (codeChallengeMethod) hiddenFields.code_challenge_method = codeChallengeMethod;
       if (clientId) hiddenFields.client_id = clientId;
+      if (provider) hiddenFields.provider = provider;
       // Carried through the login page so a caller that already knows the organization skips
       // the selection page after the POST, rather than losing the GET's pre-selection here.
       if (organizationId) hiddenFields.organization_id = organizationId;
@@ -899,6 +908,7 @@ export function authRoutes(ctx: RouteContext): void {
       loginHint,
       clientId,
       organizationId,
+      provider,
       password: null,
       code: null,
       pendingToken: null,
@@ -923,6 +933,7 @@ export function authRoutes(ctx: RouteContext): void {
       loginHint: (form.email as string) ?? null,
       clientId: connect ? connect.client_id : ((form.client_id as string) ?? null),
       organizationId: (form.organization_id as string) ?? null,
+      provider: typeof form.provider === 'string' && form.provider ? form.provider : null,
       // A string, even an empty one, is an attempt; absent means the form has not asked yet.
       password: typeof form.password === 'string' ? form.password : null,
       code: typeof form.code === 'string' ? form.code : null,
