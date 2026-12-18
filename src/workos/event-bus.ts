@@ -108,8 +108,6 @@ export class EventBus {
       ...(event.context ? { context: event.context } : {}),
     });
 
-    const signature = signWebhookPayload(body, endpoint.secret);
-
     // Read per delivery rather than at construction: the bus is built when the routes register,
     // before createEmulator has put its options in the store.
     // A field left out, or set to undefined, keeps its default.
@@ -136,7 +134,9 @@ export class EventBus {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'WorkOS-Signature': signature,
+            // Signed at each attempt: a receiver that rejects old timestamps would refuse a retry
+            // that reused the first attempt's signature.
+            'WorkOS-Signature': signWebhookPayload(body, endpoint.secret),
           },
           body,
           signal: AbortSignal.any([AbortSignal.timeout(5000), cancelled]),

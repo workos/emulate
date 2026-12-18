@@ -212,6 +212,38 @@ describe('EventBus', () => {
       expect(waits).toEqual([1000, 2000, 3000, 3000, 3000]);
     });
 
+    it('signs each attempt with a fresh timestamp over the same body', async () => {
+      failingFetch();
+      const { bus, deliver } = setup({ maxRetries: 2 });
+      // A clock that moves only when the bus waits out a backoff, so each attempt has its own time.
+      let now = 1_700_000_000_000;
+      const clock = spyOn(Date, 'now').mockImplementation(() => now);
+      spyOn(bus as unknown as { sleep: (ms: number) => Promise<void> }, 'sleep').mockImplementation(async (ms) => {
+        now += ms;
+      });
+      try {
+        bus.emit({ event: 'user.created', data: {} });
+        await deliver.mock.results[0].value;
+      } finally {
+        clock.mockRestore();
+      }
+
+      const sent = fetchSpy!.mock.calls
+        .filter(([url]) => url === URL_A)
+        .map(([, init]) => ({
+          body: String(init!.body),
+          signature: (init!.headers as Record<string, string>)['WorkOS-Signature'],
+        }));
+      expect(sent).toHaveLength(3);
+      expect(new Set(sent.map(({ body }) => body)).size).toBe(1);
+      const timestamps = sent.map(({ body, signature }) => {
+        const [, timestamp, hash] = signature.match(/^t=(\d+), v1=([0-9a-f]+)$/)!;
+        expect(hash).toBe(createHmac('sha256', 'whsec_test').update(`${timestamp}.${body}`).digest('hex'));
+        return Number(timestamp);
+      });
+      expect(timestamps).toEqual([1_700_000_000_000, 1_700_000_001_000, 1_700_000_003_000]);
+    });
+
     it('delivers once with maxRetries 0', async () => {
       failingFetch();
       const { bus, deliver, waits } = setup({ maxRetries: 0 });
