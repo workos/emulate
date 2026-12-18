@@ -126,7 +126,7 @@ users:
 ```
 
 The boot fails with the reason the API would give for a malformed hash, a bcrypt cost above 12, an
-unsupported type, or a hash together with `password`.
+unsupported type, or a hash together with `password`. The error names the field, never the hash.
 
 ## Seeded MFA factors
 

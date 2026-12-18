@@ -364,6 +364,24 @@ describe('Interactive Auth Mode with the password step', () => {
     ).rejects.toThrow('users[0].password_hash');
   });
 
+  it('names the seeded field and the reason in the boot error, never the hash', async () => {
+    // A well-formed hash above the cost cap: the refusal that would print a real credential.
+    const hash = bcrypt.hashSync('seeded passphrase', 4).replace('$04$', '$13$');
+    const boot = createEmulator({
+      port: 0,
+      seed: { users: [{ email: 'too-costly' + '@test.com', password_hash: hash, password_hash_type: 'bcrypt' }] },
+    });
+    const error: Error = await boot.then(
+      () => new Error('the emulator booted'),
+      (thrown: Error) => thrown,
+    );
+    expect(error.message).toContain(
+      'users[0].password_hash: The emulator accepts bcrypt hashes with a cost of at most 12.',
+    );
+    expect(error.message).not.toContain(hash);
+    expect(error.message).not.toContain(hash.slice(7));
+  });
+
   it('mints a code after the right password, and the exchange reports Password', async () => {
     const before = authEvents().length;
     const res = await submit({ email: 'locked@example.com', password: 'correct-horse' });

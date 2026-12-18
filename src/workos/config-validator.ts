@@ -111,10 +111,10 @@ export function validateSeedConfig(config: WorkOSSeedConfig): ConfigValidationRe
             importedPasswordHash({ ...user });
           } catch (error) {
             const reasons = (error as { errors?: Array<{ code: string }> }).errors;
+            // No `value`: the boot error is printed to the console and the hash is a credential.
             errors.push({
               path: `users[${index}].password_hash`,
               message: reasons?.length ? reasons.map((reason) => reason.code).join('; ') : (error as Error).message,
-              value: user.password_hash,
             });
           }
         }
