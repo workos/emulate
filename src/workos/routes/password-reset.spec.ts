@@ -85,9 +85,7 @@ describe('Password reset routes', () => {
     expect(reset.password_reset_token).toMatch(/^[0-9a-f]{32}$/);
     // The link points at the emulator (the test server's base URL) and carries the token under
     // the `token` query parameter the confirm endpoint documents.
-    expect(reset.password_reset_url).toBe(
-      `http://localhost:0/user_management/password_reset/confirm?token=${reset.password_reset_token}`,
-    );
+    expect(reset.password_reset_url).toBe(`http://localhost:0/reset-password?token=${reset.password_reset_token}`);
     expect(Object.keys(reset).sort()).toEqual([
       'created_at',
       'email',
@@ -109,9 +107,7 @@ describe('Password reset routes', () => {
 
     await post('/user_management/users', { email: 'slash@test.com' });
     const reset = await json(await post('/user_management/password_reset', { email: 'slash@test.com' }));
-    expect(reset.password_reset_url).toBe(
-      `http://localhost:0/user_management/password_reset/confirm?token=${reset.password_reset_token}`,
-    );
+    expect(reset.password_reset_url).toBe(`http://localhost:0/reset-password?token=${reset.password_reset_token}`);
   });
 
   it('returns the same shape when fetched by id', async () => {

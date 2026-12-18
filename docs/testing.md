@@ -481,12 +481,12 @@ const emulator = await createEmulator({
 
 ### What changes
 
-| Endpoint                                                                       | Default (auto)                                    | Interactive                                                                                             |
-| ------------------------------------------------------------------------------ | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `GET /sso/authorize`                                                           | Immediately redirects to callback with auth code  | Serves an HTML login page with an email field                                                           |
-| `GET /user_management/authorize`                                               | Immediately redirects to callback with auth code  | Serves an HTML login page with an email field, plus a collapsed list of the accounts the emulator holds |
-| The `url` from `POST /data-integrations/{slug}/authorize`                      | Connects the account and redirects to `return_to` | Serves an **Allow** page first                                                                          |
-| `GET /user_management/password_reset/confirm?token=…` (a `password_reset_url`) | Not a page                                        | Serves a [reset page](#resetting-a-password)                                                            |
+| Endpoint                                                  | Default (auto)                                    | Interactive                                                                                             |
+| --------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `GET /sso/authorize`                                      | Immediately redirects to callback with auth code  | Serves an HTML login page with an email field                                                           |
+| `GET /user_management/authorize`                          | Immediately redirects to callback with auth code  | Serves an HTML login page with an email field, plus a collapsed list of the accounts the emulator holds |
+| The `url` from `POST /data-integrations/{slug}/authorize` | Connects the account and redirects to `return_to` | Serves an **Allow** page first                                                                          |
+| `GET /reset-password?token=…` (a `password_reset_url`)    | Not a page                                        | Serves a [reset page](#resetting-a-password)                                                            |
 
 When interactive mode is on:
 
@@ -565,13 +565,13 @@ Under `--interactive`, the `password_reset_url` a password reset carries opens a
 in production's email does. The pages use hosted AuthKit's labels, field names, messages and
 redirects, so one browser test runs against either:
 
-| Step                                                                         | Page                                                                  | What the test sees                                                                                   |
-| ---------------------------------------------------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Password step (`--interactive-password`)                                     | The sign-in password page                                             | A "Reset password" link                                                                              |
-| `GET /user_management/authorize/reset-password`                              | "Reset your password"                                                 | `input[name="email"]` holding the address from the password step, a "Send reset instructions" button |
-| Submitting it                                                                | Redirect to the sign-in page with `message=reset_password_email_sent` | "You’ll receive a password reset email if you have an account."                                      |
-| The `password_reset_url` (`/user_management/password_reset/confirm?token=…`) | "Reset your password"                                                 | `input[name="new_password"]`, `input[name="password_match"]`, a "Continue" button                    |
-| Submitting it                                                                | Redirect to the sign-in page with `message=password_updated`          | "Your password has been updated. You can now sign in."                                               |
+| Step                                                 | Page                                                                  | What the test sees                                                                                   |
+| ---------------------------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Password step (`--interactive-password`)             | The sign-in password page                                             | A "Reset password" link                                                                              |
+| `GET /user_management/authorize/reset-password`      | "Reset your password"                                                 | `input[name="email"]` holding the address from the password step, a "Send reset instructions" button |
+| Submitting it                                        | Redirect to the sign-in page with `message=reset_password_email_sent` | "You’ll receive a password reset email if you have an account."                                      |
+| The `password_reset_url` (`/reset-password?token=…`) | "Reset your password"                                                 | `input[name="new_password"]`, `input[name="password_match"]`, a "Continue" button                    |
+| Submitting it                                        | Redirect to the sign-in page with `message=password_updated`          | "Your password has been updated. You can now sign in."                                               |
 
 - Submitting the email creates a reset as `POST /user_management/password_reset` does, so
   `password_reset.created` reaches your webhook with the link. The redirect is the same whether or
@@ -585,6 +585,9 @@ redirects, so one browser test runs against either:
   parameters. The link itself carries only the token, so a reset created through the API, which
   has no sign-in behind it, ends on `/user_management/authorize/reset-password?message=password_updated`
   instead, showing the same message.
+- The link has hosted AuthKit's shape, `<base>/reset-password?token=…`, at the root as on the
+  AuthKit domain. `GET /user_management/password_reset/confirm?token=…`, where links minted by
+  earlier versions point, serves the same page; `POST` there is still only the JSON API.
 - The form posts to `/user_management/authorize/password_reset`, not to the JSON endpoint, which
   keeps its API key.
 

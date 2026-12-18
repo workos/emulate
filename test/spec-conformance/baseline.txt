@@ -124,7 +124,6 @@ GET /user_management/authorize 400 status undocumented
 GET /user_management/organization_memberships/{omId}/groups 422 status undocumented
 GET /user_management/password_reset/{id} 200 query token undocumented
 GET /user_management/password_reset/{id} 200 response / no JSON body
-GET /user_management/password_reset/{id} 400 status undocumented
 GET /user_management/password_reset/{id} 404 response / no JSON body
 GET /user_management/sessions/logout 400 status undocumented
 GET /user_management/users/{userId}/api_keys 422 status undocumented

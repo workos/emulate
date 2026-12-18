@@ -40,9 +40,7 @@ describe('publicUrl', () => {
     expect(emulator.publicUrl).toBe(PUBLIC);
 
     const reset = await json(await post('/user_management/password_reset', { email: 'public@example.com' }));
-    expect(reset.password_reset_url).toBe(
-      `${PUBLIC}/user_management/password_reset/confirm?token=${reset.password_reset_token}`,
-    );
+    expect(reset.password_reset_url).toBe(`${PUBLIC}/reset-password?token=${reset.password_reset_token}`);
 
     const invitation = await json(await post('/user_management/invitations', { email: 'invite@example.com' }));
     expect(invitation.accept_invitation_url).toStartWith(`${PUBLIC}/user_management/invitations/accept?token=`);
@@ -62,7 +60,7 @@ describe('publicUrl', () => {
     emulator = await createEmulator({ port: 0, publicUrl: PUBLIC, seed: { users: [{ email: 'public@example.com' }] } });
     emulator.reset();
     const reset = await json(await post('/user_management/password_reset', { email: 'public@example.com' }));
-    expect(reset.password_reset_url).toStartWith(`${PUBLIC}/user_management/password_reset/confirm?token=`);
+    expect(reset.password_reset_url).toStartWith(`${PUBLIC}/reset-password?token=`);
   });
 
   it('is the default issuer, as the bound URL is without it', async () => {
@@ -85,7 +83,7 @@ describe('publicUrl', () => {
     emulator = await createEmulator({ port: 0, seed: { users: [{ email: 'public@example.com' }] } });
     expect(emulator.publicUrl).toBeUndefined();
     const reset = await json(await post('/user_management/password_reset', { email: 'public@example.com' }));
-    expect(reset.password_reset_url).toStartWith(`${emulator.url}/user_management/password_reset/confirm?token=`);
+    expect(reset.password_reset_url).toStartWith(`${emulator.url}/reset-password?token=`);
     const discovery = await json(
       await fetch(`${emulator.url}/user_management/client_123/.well-known/openid-configuration`),
     );
@@ -125,7 +123,7 @@ describe('--public-url / WORKOS_EMULATE_PUBLIC_URL', () => {
   it('reads the flag, in both forms, and reports it in the startup JSON', async () => {
     await withCli(['--public-url', `${PUBLIC}/`], {}, async (startup) => {
       expect(startup.publicUrl).toBe(PUBLIC);
-      expect(await resetUrl(startup)).toStartWith(`${PUBLIC}/user_management/password_reset/confirm?token=`);
+      expect(await resetUrl(startup)).toStartWith(`${PUBLIC}/reset-password?token=`);
     });
     await withCli([`--public-url=${PUBLIC}`], {}, async (startup) => {
       expect(await resetUrl(startup)).toStartWith(`${PUBLIC}/`);

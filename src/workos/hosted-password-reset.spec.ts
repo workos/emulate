@@ -152,10 +152,29 @@ describe('Hosted password reset pages', () => {
       expect((await signIn('reset-policy@example.com', OLD_PASSWORD)).status).toBe(302);
     });
 
+    it('is served at the AuthKit-shaped link and at the path links minted before it used', async () => {
+      const reset = await requestReset('reset-form@example.com');
+      const link = new URL(reset.password_reset_url);
+      expect(link.pathname).toBe('/reset-password');
+      expect(link.searchParams.get('token')).toBe(reset.password_reset_token);
+
+      const legacy = await get(`/user_management/password_reset/confirm${link.search}`);
+      expect(legacy.status).toBe(200);
+      expect(await legacy.text()).toBe(await (await get(`/reset-password${link.search}`)).text());
+
+      // Neither path takes a POST without an API key, so neither spends the token.
+      const body = { token: reset.password_reset_token, new_password: NEW_PASSWORD };
+      expect((await form('/reset-password', body)).status).toBe(401);
+      expect((await form('/user_management/password_reset/confirm', body)).status).toBe(401);
+      expect((await fetch(reset.password_reset_url)).status).toBe(200);
+    });
+
     it('says an unknown token is not valid, on the page and on submit', async () => {
-      const page = await get('/user_management/password_reset/confirm?token=nope');
-      expect(page.status).toBe(404);
-      expect(await page.text()).not.toContain('name="new_password"');
+      for (const path of ['/reset-password', '/user_management/password_reset/confirm']) {
+        const page = await get(`${path}?token=nope`);
+        expect(page.status).toBe(404);
+        expect(await page.text()).not.toContain('name="new_password"');
+      }
 
       const submit = await submitReset('nope', NEW_PASSWORD);
       expect(submit.status).toBe(404);
@@ -248,7 +267,7 @@ describe('Hosted password reset pages', () => {
       expect(created.length).toBe(before + 1);
       const data = created.at(-1)!.data as { email: string; password_reset_url: string };
       expect(data.email).toBe('forgot@example.com');
-      expect(data.password_reset_url).toStartWith(`${emulator.url}/user_management/password_reset/confirm?token=`);
+      expect(data.password_reset_url).toStartWith(`${emulator.url}/reset-password?token=`);
     });
 
     it('redirects the same way for an unknown address, creating nothing', async () => {
@@ -303,6 +322,7 @@ describe('Hosted password reset pages', () => {
         password_reset_url: string;
       };
       expect(created.email).toBe('journey@example.com');
+      expect(new URL(created.password_reset_url).pathname).toBe('/reset-password');
       const resetPage = await (await fetch(created.password_reset_url)).text();
       expect(resetPage).toContain('<h1>Reset your password</h1>');
 
@@ -349,6 +369,11 @@ describe('Hosted password reset pages outside interactive mode', () => {
     const page = await fetch(password_reset_url);
     expect(page.status).toBe(404);
     expect(page.headers.get('content-type')).toContain('application/json');
+    const legacy = await fetch(
+      `${emulator.url}/user_management/password_reset/confirm${new URL(password_reset_url).search}`,
+    );
+    expect(legacy.status).toBe(404);
+    expect(legacy.headers.get('content-type')).toContain('application/json');
 
     expect((await fetch(`${emulator.url}/user_management/authorize/reset-password`)).status).toBe(404);
     const post = await fetch(`${emulator.url}/user_management/authorize/reset-password`, {

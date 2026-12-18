@@ -21,8 +21,13 @@ import { renderRequestResetPage, renderMessagePage, renderResetPasswordPage } fr
 /** Production's `PASSWORD_RESET_TOKEN_EXPIRATION_IN_MINUTES` (`userland-password-resetter.ts`). */
 export const PASSWORD_RESET_TOKEN_TTL_MINUTES = 15;
 
-/** The hosted page a `password_reset_url` opens: the path of the JSON confirm endpoint, on GET. */
-export const RESET_PASSWORD_PAGE_PATH = '/user_management/password_reset/confirm';
+/** The hosted page a `password_reset_url` opens, at the root as on the AuthKit domain. */
+export const RESET_PASSWORD_PAGE_PATH = '/reset-password';
+/**
+ * Where links minted before the page moved to {@link RESET_PASSWORD_PAGE_PATH} point: the path of
+ * the JSON confirm endpoint, which serves the same page on GET.
+ */
+export const LEGACY_RESET_PASSWORD_PAGE_PATH = '/user_management/password_reset/confirm';
 /**
  * Where the reset page's form posts. Not the JSON confirm endpoint: that one takes an API key,
  * which a browser form has no way to send, and branching it on the content type would make an
@@ -79,10 +84,8 @@ export function passwordResetRoutes(ctx: RouteContext): void {
     return c.redirect(`${REQUEST_RESET_PATH}?message=${message}`, 302);
   };
 
-  // The hosted reset page, served under --interactive like the login pages. Registered before
-  // `/password_reset/:id`, which it falls through to otherwise, so the path answers as it did.
-  app.get(RESET_PASSWORD_PAGE_PATH, (c, next) => {
-    if (!interactive()) return next();
+  // The hosted reset page, served under --interactive like the login pages.
+  const resetPage = (c: Context) => {
     const resetToken = new URL(c.req.url).searchParams.get('token') ?? '';
     const pr = resetToken ? findReset(ws, resetToken) : undefined;
     if (!pr || !ws.users.get(pr.user_id)) return c.html(INVALID_LINK_PAGE, 404);
@@ -90,7 +93,11 @@ export function passwordResetRoutes(ctx: RouteContext): void {
     return c.html(
       renderResetPasswordPage({ token: resetToken, formAction: RESET_PASSWORD_FORM_PATH, email: pr.email }),
     );
-  });
+  };
+  app.get(RESET_PASSWORD_PAGE_PATH, (c) => (interactive() ? resetPage(c) : c.notFound()));
+  // Registered before `/password_reset/:id`, which it falls through to otherwise, so without
+  // --interactive the path answers as it did. POST here is the JSON API and keeps its API key.
+  app.get(LEGACY_RESET_PASSWORD_PAGE_PATH, (c, next) => (interactive() ? resetPage(c) : next()));
 
   app.post(RESET_PASSWORD_FORM_PATH, async (c) => {
     if (!interactive()) return c.notFound();
@@ -253,12 +260,12 @@ export function createPasswordReset(ctx: RouteContext, user: WorkOSUser): WorkOS
     user_id: user.id,
     email: user.email,
     password_reset_token: token,
-    // Production builds this link from the password-reset redirect configured in the dashboard.
-    // The emulator has no such setting, so — like an invitation's accept_invitation_url — the
-    // link points at the emulator itself, carrying the token under the `token` query parameter
-    // the confirm endpoint documents. Under --interactive a browser opening it gets the hosted
-    // reset page.
-    password_reset_url: `${ctx.baseUrl}/user_management/password_reset/confirm?token=${token}`,
+    // Production builds this link from the AuthKit domain's `/reset-password` page, or from the
+    // password reset URL configured in the dashboard. The emulator has no dashboard setting, so
+    // it takes the AuthKit shape on itself — like an invitation's accept_invitation_url — with
+    // the token under the `token` query parameter the confirm endpoint documents. Under
+    // --interactive a browser opening it gets the hosted reset page.
+    password_reset_url: `${ctx.baseUrl}${RESET_PASSWORD_PAGE_PATH}?token=${token}`,
     expires_at: expiresIn(PASSWORD_RESET_TOKEN_TTL_MINUTES),
   });
 }
