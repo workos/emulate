@@ -247,7 +247,8 @@ All events are also queryable at `GET /events`. The `events` filter is required,
 
 ### Caveats
 
-- Delivery is fire-and-forget with a 5-second timeout and no retries — poll your receiver in tests rather than asserting immediately.
+- Delivery is fire-and-forget with a 5-second timeout — poll your receiver in tests rather than asserting immediately.
+- A delivery that fails (no 2xx within the timeout) is retried with exponential backoff, as production retries it, then dropped into an in-memory dead-letter queue. Production keeps retrying for about three days; the emulator's default is 3 retries, waiting 1 s, 2 s and 4 s. Set `--webhook-max-retries <n>` and `--webhook-max-retry-delay-ms <ms>` (or `WORKOS_EMULATE_WEBHOOK_MAX_RETRIES` and `WORKOS_EMULATE_WEBHOOK_MAX_RETRY_DELAY_MS`, or `webhookRetryConfig: { maxRetries, maxDelayMs }` programmatically) to test a receiver that comes back later; `--webhook-max-retries 0` delivers once. Deliveries are independent, so an event waiting for its retry does not hold up later events. `close()` and `reset()` cancel the retries still waiting.
 - Resources defined in a seed file record events (visible at `GET /events`) but are not delivered to webhook endpoints from the same seed file — endpoints are registered last, mirroring real WorkOS, where pre-existing data never replays. Register endpoints via the API if you want deliveries for setup data.
 - Seeding a directory user into a group emits `dsync.group.user_added`. Removing that membership emits `dsync.group.user_removed`. There is still no HTTP route to mutate a directory; production connects one in the dashboard.
 

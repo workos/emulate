@@ -22,11 +22,15 @@ export interface WebhookRetryConfig {
 }
 
 export interface EventBusOptions {
-  retryConfig?: WebhookRetryConfig;
+  /** Fields left out keep their default. Without it, the bus reads `webhookRetryConfig` from the store at each delivery. */
+  retryConfig?: Partial<WebhookRetryConfig>;
   debugMode?: boolean;
 }
 
-const DEFAULT_RETRY_CONFIG: WebhookRetryConfig = {
+/** The store key `createEmulator` keeps its `webhookRetryConfig` option under. */
+export const WEBHOOK_RETRY_CONFIG_KEY = 'webhookRetryConfig';
+
+export const DEFAULT_RETRY_CONFIG: WebhookRetryConfig = {
   maxRetries: 3,
   initialDelayMs: 1000,
   maxDelayMs: 10000,
@@ -37,14 +41,16 @@ export class EventBus {
   private endpointsByEvent = new Map<string, Set<string>>();
   private catchAllEndpoints = new Set<string>();
   private deadLetterQueue: Array<{ endpoint: WorkOSWebhookEndpoint; event: WorkOSEvent; error: Error }> = [];
-  private retryConfig: WebhookRetryConfig;
+  private retryConfig: Partial<WebhookRetryConfig> | undefined;
   private debugMode: boolean;
+  /** Aborted by `cancelPendingDeliveries`, which ends every attempt and backoff in flight. */
+  private pending = new AbortController();
 
   constructor(
     private store: Store,
     options: EventBusOptions = {},
   ) {
-    this.retryConfig = options.retryConfig ?? DEFAULT_RETRY_CONFIG;
+    this.retryConfig = options.retryConfig;
     this.debugMode = options.debugMode ?? false;
   }
 
@@ -104,14 +110,25 @@ export class EventBus {
 
     const signature = signWebhookPayload(body, endpoint.secret);
 
-    let lastError: Error | null = null;
-    let delay = this.retryConfig.initialDelayMs;
+    // Read per delivery rather than at construction: the bus is built when the routes register,
+    // before createEmulator has put its options in the store.
+    // A field left out, or set to undefined, keeps its default.
+    const overrides = this.retryConfig ?? this.store.getData<Partial<WebhookRetryConfig>>(WEBHOOK_RETRY_CONFIG_KEY);
+    const retryConfig: WebhookRetryConfig = {
+      ...DEFAULT_RETRY_CONFIG,
+      ...Object.fromEntries(Object.entries(overrides ?? {}).filter(([, value]) => value !== undefined)),
+    };
+    const cancelled = this.pending.signal;
 
-    for (let attempt = 0; attempt <= this.retryConfig.maxRetries; attempt++) {
+    let lastError: Error | null = null;
+    let delay = Math.min(retryConfig.initialDelayMs, retryConfig.maxDelayMs);
+
+    for (let attempt = 0; attempt <= retryConfig.maxRetries; attempt++) {
+      if (cancelled.aborted) return;
       try {
         if (this.debugMode) {
           console.log(
-            `[EventBus] Delivering webhook attempt ${attempt + 1}/${this.retryConfig.maxRetries + 1} to ${endpoint.endpoint_url}`,
+            `[EventBus] Delivering webhook attempt ${attempt + 1}/${retryConfig.maxRetries + 1} to ${endpoint.endpoint_url}`,
           );
         }
 
@@ -122,7 +139,7 @@ export class EventBus {
             'WorkOS-Signature': signature,
           },
           body,
-          signal: AbortSignal.timeout(5000),
+          signal: AbortSignal.any([AbortSignal.timeout(5000), cancelled]),
         });
 
         if (!response.ok) {
@@ -142,12 +159,15 @@ export class EventBus {
         }
 
         // Don't retry on the last attempt
-        if (attempt < this.retryConfig.maxRetries) {
-          await this.sleep(delay);
-          delay = Math.min(delay * this.retryConfig.backoffMultiplier, this.retryConfig.maxDelayMs);
+        if (attempt < retryConfig.maxRetries) {
+          await this.sleep(delay, cancelled);
+          delay = Math.min(delay * retryConfig.backoffMultiplier, retryConfig.maxDelayMs);
         }
       }
     }
+
+    // Cancelled during the last attempt: nothing failed that a retry should pick up again.
+    if (cancelled.aborted) return;
 
     // All retries exhausted, add to dead letter queue
     if (this.debugMode) {
@@ -161,8 +181,30 @@ export class EventBus {
     });
   }
 
-  private sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
+  /** Resolves after `ms`, or as soon as `signal` aborts, so a long backoff holds no timer after a cancel. */
+  private sleep(ms: number, signal: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', done);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      signal.addEventListener('abort', done, { once: true });
+      if (signal.aborted) done();
+    });
+  }
+
+  /**
+   * End every delivery in flight: the attempt waiting on a response and the backoff waiting for
+   * the next one. A cancelled delivery is dropped, not dead-lettered. `close()` and `reset()` call
+   * this, so a long retry schedule never keeps a timer or connection open after the emulator
+   * closes, and an event from before a reset is not delivered after it. Later events deliver as
+   * before.
+   */
+  cancelPendingDeliveries(): void {
+    this.pending.abort();
+    this.pending = new AbortController();
   }
 
   /** Get the dead letter queue for inspection/testing */

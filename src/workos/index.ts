@@ -1300,12 +1300,11 @@ export const workosPlugin: ServicePlugin = {
 
     // Set up event bus with collection hooks (Option A from spec)
     // Store on ctx.store for route-level access (hybrid Option A+B for action events)
-    // Check for webhook retry config in store data (set by emulator options)
-    const webhookRetryConfig = ctx.store.getData<any>('webhookRetryConfig');
+    // The retry config is not passed here: createEmulator stores it after this runs, so the bus
+    // reads it at each delivery.
     const webhookDebugMode = ctx.store.getData<boolean>('webhookDebugMode') ?? false;
 
     const eventBus = new EventBus(ctx.store, {
-      retryConfig: webhookRetryConfig,
       debugMode: webhookDebugMode,
     });
     ctx.store.setData(STORE_KEYS.eventBus, eventBus);
