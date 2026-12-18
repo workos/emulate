@@ -481,11 +481,12 @@ const emulator = await createEmulator({
 
 ### What changes
 
-| Endpoint                                                  | Default (auto)                                    | Interactive                                                                                             |
-| --------------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `GET /sso/authorize`                                      | Immediately redirects to callback with auth code  | Serves an HTML login page with an email field                                                           |
-| `GET /user_management/authorize`                          | Immediately redirects to callback with auth code  | Serves an HTML login page with an email field, plus a collapsed list of the accounts the emulator holds |
-| The `url` from `POST /data-integrations/{slug}/authorize` | Connects the account and redirects to `return_to` | Serves an **Allow** page first                                                                          |
+| Endpoint                                                                       | Default (auto)                                    | Interactive                                                                                             |
+| ------------------------------------------------------------------------------ | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `GET /sso/authorize`                                                           | Immediately redirects to callback with auth code  | Serves an HTML login page with an email field                                                           |
+| `GET /user_management/authorize`                                               | Immediately redirects to callback with auth code  | Serves an HTML login page with an email field, plus a collapsed list of the accounts the emulator holds |
+| The `url` from `POST /data-integrations/{slug}/authorize`                      | Connects the account and redirects to `return_to` | Serves an **Allow** page first                                                                          |
+| `GET /user_management/password_reset/confirm?token=…` (a `password_reset_url`) | Not a page                                        | Serves a [reset page](#resetting-a-password)                                                            |
 
 When interactive mode is on:
 
@@ -537,7 +538,7 @@ const emulator = await createEmulator({
 });
 ```
 
-- The page shows the email read-only above an `input[name="password"]`, with a "Use a different account" link back to the email page. A user without a password skips it, so a sign-up or a passwordless seed behaves exactly as before.
+- The page shows the email read-only above an `input[name="password"]`, with a "Forgot password?" link to the [reset flow](#resetting-a-password) and a "Use a different account" link back to the email page. A user without a password skips it, so a sign-up or a passwordless seed behaves exactly as before.
 - A wrong password re-renders the page with an inline error (HTTP 401) and emits `authentication.password_failed` with `invalid_credentials`, the same event the `password` grant emits. Nothing reaches your callback until the password is right.
 - Once it is, the code the callback receives remembers how it was earned: the exchange emits `authentication.password_succeeded` rather than `authentication.oauth_succeeded`, and the response carries `"authentication_method": "Password"`.
 - The gates the `password` grant enforces apply here too, in the order hosted AuthKit shows them. A user whose `email_verified` is `false` gets a "Verify your email" page for the code that arrives on the `email_verification.created` webhook, and a user with an enrolled factor (`totp: true` in a seed) gets a one-time-code page for a fresh authentication challenge, whose code a test reads from the store as it does to finish the `mfa-totp` grant. Both pages take an `input[name="code"]`. A wrong code re-renders with an inline error (HTTP 401) and emits `authentication.email_verification_failed` or `authentication.mfa_failed`, as the matching grant would; three wrong codes lock the code as they would at the grant (`one_time_code_too_many_attempts` on the event), and the page issues a fresh one, as it does for a code that has expired. The verification page compares the user's latest code, as the grant does, so a code sent since the page sent its own (`email_verification/send`, another login) retires the page's; the code it accepts is redeemed, not dropped.
@@ -555,6 +556,43 @@ test('password login', async ({ page }) => {
   await page.click('button[type="submit"]');
 
   await expect(page).toHaveURL(/dashboard/);
+});
+```
+
+### Resetting a password
+
+Under `--interactive`, the `password_reset_url` a password reset carries opens a page, as the link
+in production's email does. Hosted AuthKit's two entry points are there:
+
+- **The reset page.** `GET /user_management/password_reset/confirm?token=…` shows a "Reset your
+  password" page with an `input[name="new_password"]`. Submitting it sets the password exactly as
+  `POST /user_management/password_reset/confirm` does: the same 15-minute token, the same password
+  policy, every session revoked, the email verified, and `password_reset.succeeded` emitted. A
+  password the policy refuses re-renders the page with the reason (HTTP 400); an unknown, used or
+  expired link gets a page saying so (HTTP 404 or 400) and no form. The form posts to
+  `/user_management/authorize/password_reset`, not to the JSON endpoint, which keeps its API key.
+- **Forgot password?** With `--interactive-password`, the password page links to
+  `/user_management/authorize/forgot_password`, which asks for the email (pre-filled with the one
+  being signed in) and creates a reset as `POST /user_management/password_reset` does, so
+  `password_reset.created` reaches your webhook with the link. The page that follows reads the same
+  whether or not the address has an account, and links back to the sign-in it came from.
+
+Without `--interactive`, none of these pages are served. Behind a proxy, set
+[`--public-url`](tokens.md#public-url) so the link points at an address the browser can open.
+
+```ts
+test('password reset', async ({ page }) => {
+  await page.goto('http://localhost:3000/login');
+  await page.fill('input[name="email"]', 'jane@example.com');
+  await page.click('button[type="submit"]');
+  await page.click('text=Forgot password?');
+  await page.click('button[type="submit"]');
+
+  // The link from the password_reset.created webhook your test captured
+  await page.goto(resetUrl);
+  await page.fill('input[name="new_password"]', 'correct horse battery staple');
+  await page.click('button[type="submit"]');
+  await expect(page.locator('h1')).toHaveText('Password reset');
 });
 ```
 

@@ -259,6 +259,8 @@ export interface PasswordPageOptions {
   hiddenFields: Record<string, string>;
   /** Where "Use a different account" leads: the email page, with the same authorize parameters. */
   backHref: string;
+  /** Where "Forgot password?" leads: the forgot-password page, with the same authorize parameters. */
+  forgotHref: string;
   /** Shown above the field after a failed attempt. */
   error?: string;
 }
@@ -274,7 +276,7 @@ export interface PasswordPageOptions {
  * has succeeded. No JavaScript, like the other pages, so a plain form POST is the whole protocol.
  */
 export function renderPasswordPage(options: PasswordPageOptions): string {
-  const { email, formAction, hiddenFields, backHref, error } = options;
+  const { email, formAction, hiddenFields, backHref, forgotHref, error } = options;
 
   const hiddenInputs = renderHiddenInputs(hiddenFields);
   const alert = error ? `\n    <p class="error" role="alert">${esc(error)}</p>` : '';
@@ -299,6 +301,7 @@ export function renderPasswordPage(options: PasswordPageOptions): string {
         <input type="password" class="field" id="password" name="password" required autofocus autocomplete="current-password"${error ? ' aria-invalid="true"' : ''}>
         <button type="submit">Continue</button>
     </form>
+    <a class="switch" href="${esc(forgotHref)}">Forgot password?</a>
     <a class="switch" href="${esc(backHref)}">Use a different account</a>
   </div>
 </body>
@@ -419,3 +422,118 @@ const STEP_PAGE_STYLE = `
     button:hover{background:#4f46e5}
     .switch{display:block;margin-top:20px;font-size:13px;color:#6b7280;text-align:center;text-decoration:none}
     .switch:hover{color:#111827;text-decoration:underline}`;
+
+export interface ResetPasswordPageOptions {
+  /** The reset token from the link, carried in a hidden field to the form's POST. */
+  token: string;
+  formAction: string;
+  /** Who the reset is for, shown read-only so it is clear whose password changes. */
+  email?: string;
+  /** Shown above the field after a refused attempt. */
+  error?: string;
+}
+
+/**
+ * The page a `password_reset_url` opens under `--interactive`: one new-password field. A refused
+ * password re-renders the page with the reason inline, as the password page does for a wrong one.
+ */
+export function renderResetPasswordPage(options: ResetPasswordPageOptions): string {
+  const { token, formAction, email, error } = options;
+  const alert = error ? `\n    <p class="error" role="alert">${esc(error)}</p>` : '';
+  const lead = email ? `Choose a new password for <strong>${esc(email)}</strong>.` : 'Choose a new password.';
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reset your password — WorkOS Emulate</title>
+  <style>${STEP_PAGE_STYLE}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">WORKOS EMULATE</div>
+    <h1>Reset your password</h1>
+    <p class="sub">${lead}</p>${alert}
+    <form method="POST" action="${esc(formAction)}">
+        ${renderHiddenInputs({ token })}
+        <label for="new_password">New password</label>
+        <input type="password" class="field" id="new_password" name="new_password" required autofocus autocomplete="new-password"${error ? ' aria-invalid="true"' : ''}>
+        <button type="submit">Reset password</button>
+    </form>
+  </div>
+</body>
+</html>`;
+}
+
+export interface ForgotPasswordPageOptions {
+  /** Pre-fills the field: the address the sign-in already had, when it came from there. */
+  emailHint?: string;
+  formAction: string;
+  /** The authorize parameters of the sign-in it came from, carried so the user can get back to it. */
+  hiddenFields: Record<string, string>;
+  /** Where "Back to sign in" leads, when the page came from a sign-in. */
+  backHref?: string;
+}
+
+/** The page "Forgot password?" leads to: the address to send a reset link to. */
+export function renderForgotPasswordPage(options: ForgotPasswordPageOptions): string {
+  const { emailHint, formAction, hiddenFields, backHref } = options;
+  const back = backHref ? `\n    <a class="switch" href="${esc(backHref)}">Back to sign in</a>` : '';
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reset your password — WorkOS Emulate</title>
+  <style>${STEP_PAGE_STYLE}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">WORKOS EMULATE</div>
+    <h1>Reset your password</h1>
+    <p class="sub">Enter your email and we will send you a link to reset your password.</p>
+    <form method="POST" action="${esc(formAction)}">
+        ${renderHiddenInputs(hiddenFields)}
+        <label for="email">Email</label>
+        <input type="email" class="field" id="email" name="email" value="${esc(emailHint ?? '')}" required autofocus autocomplete="email">
+        <button type="submit">Send reset link</button>
+    </form>${back}
+  </div>
+</body>
+</html>`;
+}
+
+export interface MessagePageOptions {
+  title: string;
+  message: string;
+  /** A way onward, e.g. back to sign in. Omitted when the page has nowhere sensible to send the user. */
+  link?: { href: string; label: string };
+}
+
+/** A card with a title, a sentence and an optional link: the end of the password reset pages. */
+export function renderMessagePage(options: MessagePageOptions): string {
+  const { title, message, link } = options;
+  const onward = link ? `\n    <a class="switch" href="${esc(link.href)}">${esc(link.label)}</a>` : '';
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${esc(title)} — WorkOS Emulate</title>
+  <style>${STEP_PAGE_STYLE}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">WORKOS EMULATE</div>
+    <h1>${esc(title)}</h1>
+    <p class="sub">${esc(message)}</p>${onward}
+  </div>
+</body>
+</html>`;
+}

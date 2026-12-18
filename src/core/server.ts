@@ -86,6 +86,9 @@ export function createServer(plugin: ServicePlugin, options: ServerOptions = {})
     // Browser-facing device verification page; like the authorize login page it cannot carry a
     // bearer token, so it is public. The POST device-authorization endpoint still requires auth.
     '/user_management/authorize/device/verify',
+    // The hosted password reset pages (served under --interactive). A browser holds no API key.
+    '/user_management/authorize/forgot_password',
+    '/user_management/authorize/password_reset',
     '/user_management/authenticate',
     '/user_management/sessions/logout',
     // The AuthKit domain's discovery documents, fetched by an OAuth client before it holds any
@@ -115,6 +118,9 @@ export function createServer(plugin: ServicePlugin, options: ServerOptions = {})
 
     // Skip auth for public paths
     if (PUBLIC_PATHS.has(path)) return next();
+    // The link a password reset carries opens the hosted reset page on GET. POST to the same path
+    // is the API confirm endpoint, which keeps its API key.
+    if (c.req.method === 'GET' && path === '/user_management/password_reset/confirm') return next();
     if (OPENID_CONFIGURATION.test(path)) return next();
     if (path.startsWith(WIDGETS_PREFIX)) return widgetAuth(c, next);
     for (const prefix of PUBLIC_PATH_PREFIXES) {

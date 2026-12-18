@@ -14,13 +14,123 @@ import {
 import { passwordPolicyErrors } from '../password-policy.js';
 import { STORE_KEYS, EVENTS } from '../constants.js';
 import type { EventBus } from '../event-bus.js';
+import type { WorkOSPasswordReset, WorkOSUser } from '../entities.js';
+import { renderForgotPasswordPage, renderMessagePage, renderResetPasswordPage } from '../login-page.js';
 
 /** Production's `PASSWORD_RESET_TOKEN_EXPIRATION_IN_MINUTES` (`userland-password-resetter.ts`). */
 export const PASSWORD_RESET_TOKEN_TTL_MINUTES = 15;
 
+/** The hosted page a `password_reset_url` opens: the path of the JSON confirm endpoint, on GET. */
+export const RESET_PASSWORD_PAGE_PATH = '/user_management/password_reset/confirm';
+/**
+ * Where the reset page's form posts. Not the JSON confirm endpoint: that one takes an API key,
+ * which a browser form has no way to send, and branching it on the content type would make an
+ * API route public for any caller who sends a form body.
+ */
+export const RESET_PASSWORD_FORM_PATH = '/user_management/authorize/password_reset';
+/** The page "Forgot password?" on the hosted password page leads to. */
+export const FORGOT_PASSWORD_PATH = '/user_management/authorize/forgot_password';
+
+/** The authorize parameters the forgot-password page carries, so the user can get back to the sign-in. */
+const SIGN_IN_FIELDS = [
+  'redirect_uri',
+  'state',
+  'code_challenge',
+  'code_challenge_method',
+  'client_id',
+  'organization_id',
+  'connect_request',
+] as const;
+
 export function passwordResetRoutes(ctx: RouteContext): void {
   const { app, store } = ctx;
   const ws = getWorkOSStore(store);
+  const interactive = () => store.getData<boolean>(STORE_KEYS.interactiveAuth) === true;
+
+  // The hosted reset page, served under --interactive like the login pages. Registered before
+  // `/password_reset/:id`, which it falls through to otherwise, so the path answers as it did.
+  app.get(RESET_PASSWORD_PAGE_PATH, (c, next) => {
+    if (!interactive()) return next();
+    const token = new URL(c.req.url).searchParams.get('token') ?? '';
+    const pr = token ? ws.passwordResets.all().find((r) => r.password_reset_token === token) : undefined;
+    if (!pr || !ws.users.get(pr.user_id)) return c.html(INVALID_LINK_PAGE, 404);
+    if (isExpired(pr.expires_at)) return c.html(EXPIRED_LINK_PAGE, 400);
+    return c.html(renderResetPasswordPage({ token, formAction: RESET_PASSWORD_FORM_PATH, email: pr.email }));
+  });
+
+  app.post(RESET_PASSWORD_FORM_PATH, async (c) => {
+    if (!interactive()) return c.notFound();
+    const form = await c.req.parseBody();
+    const token = typeof form.token === 'string' ? form.token : '';
+    const newPassword = typeof form.new_password === 'string' ? form.new_password : '';
+    const email = ws.passwordResets.all().find((r) => r.password_reset_token === token)?.email;
+    const page = (error: string) =>
+      renderResetPasswordPage({ token, formAction: RESET_PASSWORD_FORM_PATH, email, error });
+
+    if (!newPassword) return c.html(page('Enter a new password.'), 400);
+    try {
+      confirmPasswordReset(ctx, token, newPassword);
+    } catch (error) {
+      if (!(error instanceof WorkOSApiError)) throw error;
+      const items = error.errors ?? [];
+      // A link that no longer works is not retried on the spot: the page says so and offers no form.
+      if (error.status === 404) return c.html(INVALID_LINK_PAGE, 404);
+      if (items.some((item) => item.code === 'password_reset_token_expired')) return c.html(EXPIRED_LINK_PAGE, 400);
+      return c.html(page(items.map((item) => item.message).join(' ') || error.message), 400);
+    }
+    return c.html(
+      renderMessagePage({
+        title: 'Password reset',
+        message: 'Your password has been changed. Sign in again with your new password.',
+      }),
+    );
+  });
+
+  app.get(FORGOT_PASSWORD_PATH, (c) => {
+    if (!interactive()) return c.notFound();
+    const query = new URL(c.req.url).searchParams;
+    const fields = signInFields((name) => query.get(name));
+    return c.html(
+      renderForgotPasswordPage({
+        emailHint: query.get('login_hint') ?? undefined,
+        formAction: FORGOT_PASSWORD_PATH,
+        hiddenFields: fields,
+        backHref: signInHref(fields, query.get('login_hint')),
+      }),
+    );
+  });
+
+  app.post(FORGOT_PASSWORD_PATH, async (c) => {
+    if (!interactive()) return c.notFound();
+    const form = await c.req.parseBody();
+    const fields = signInFields((name) => (typeof form[name] === 'string' ? (form[name] as string) : null));
+    const email = typeof form.email === 'string' ? form.email.trim() : '';
+    if (!email) {
+      return c.html(
+        renderForgotPasswordPage({
+          formAction: FORGOT_PASSWORD_PATH,
+          hiddenFields: fields,
+          backHref: signInHref(fields),
+        }),
+        400,
+      );
+    }
+
+    // The same reset the API creates, so `password_reset.created` reaches webhooks as it would
+    // for POST /user_management/password_reset. The page reads the same for an unknown address,
+    // as hosted AuthKit's does, so it does not tell a visitor which addresses have accounts.
+    const user = findUserByEmail(ws, email);
+    if (user) createPasswordReset(ctx, user);
+
+    const back = signInHref(fields, email);
+    return c.html(
+      renderMessagePage({
+        title: 'Check your email',
+        message: `If an account exists for ${email}, we sent a link to reset its password.`,
+        link: back ? { href: back, label: 'Back to sign in' } : undefined,
+      }),
+    );
+  });
 
   app.get('/user_management/password_reset/:id', (c) => {
     const pr = ws.passwordResets.get(c.req.param('id'));
@@ -40,20 +150,7 @@ export function passwordResetRoutes(ctx: RouteContext): void {
     const user = findUserByEmail(ws, email);
     if (!user) throw notFound('User', email);
 
-    const token = generateVerificationToken();
-    const pr = ws.passwordResets.insert({
-      object: 'password_reset',
-      user_id: user.id,
-      email: user.email,
-      password_reset_token: token,
-      // Production builds this link from the password-reset redirect configured in the dashboard.
-      // The emulator has no such setting, so — like an invitation's accept_invitation_url — the
-      // link points at the emulator itself, carrying the token under the `token` query parameter
-      // the confirm endpoint documents.
-      password_reset_url: `${ctx.baseUrl}/user_management/password_reset/confirm?token=${token}`,
-      expires_at: expiresIn(PASSWORD_RESET_TOKEN_TTL_MINUTES),
-    });
-
+    const pr = createPasswordReset(ctx, user);
     return c.json(formatPasswordReset(pr), 201);
   });
 
@@ -69,51 +166,118 @@ export function passwordResetRoutes(ctx: RouteContext): void {
       throw new WorkOSApiError(400, 'new_password is required', 'invalid_request');
     }
 
-    // Production looks the user up by the token, so a token it has never issued is a 404 for
-    // the user, not a 400 for the token.
-    const pr = ws.passwordResets.all().find((r) => r.password_reset_token === token);
-    if (!pr) {
-      throw new WorkOSApiError(
-        404,
-        `Could not locate user with provided token: '${token}'`,
-        'password_reset_token_not_found',
-      );
-    }
-
-    const user = ws.users.get(pr.user_id);
-    if (!user) {
-      ws.passwordResets.delete(pr.id);
-      throw notFound('User', pr.user_id);
-    }
-
-    // An expired token and a password that breaks the policy are reported together, in that
-    // order, the way production's resetter collects them before refusing.
-    const errors: ApiErrorItem[] = [];
-    if (isExpired(pr.expires_at)) {
-      errors.push({ code: 'password_reset_token_expired', message: 'The password reset token has expired.' });
-    }
-    errors.push(...passwordPolicyErrors(newPassword, user.email));
-    if (errors.length > 0) {
-      throw new WorkOSApiError(400, 'Could not reset password.', 'password_reset_error', errors);
-    }
-
-    // The response carries the user as production serializes it: the record it looked up by the
-    // token, before the reset touched it.
-    const userBeforeReset = formatUser(user);
-
-    ws.users.update(user.id, {
-      password_hash: hashPassword(newPassword),
-      // The link reached the inbox, which is the proof email verification asks for.
-      email_verified: true,
-    });
-    ws.passwordResets.delete(pr.id);
-    // The reset is how an account is taken back from whoever else is signed in to it.
-    revokeSessionsForUser(ws, user.id);
-
-    // Manual emit: the spec event fires on confirmation, not on a collection insert
-    const eventBus = store.getData<EventBus>(STORE_KEYS.eventBus);
-    eventBus?.emit({ event: EVENTS.passwordResetSucceeded, data: formatPasswordReset(pr) });
-
-    return c.json({ user: userBeforeReset });
+    return c.json({ user: confirmPasswordReset(ctx, token, newPassword) });
   });
+}
+
+function signInFields(read: (name: string) => string | null): Record<string, string> {
+  const fields: Record<string, string> = {};
+  for (const name of SIGN_IN_FIELDS) {
+    const value = read(name);
+    if (value) fields[name] = value;
+  }
+  return fields;
+}
+
+/**
+ * The email page of the sign-in the forgot-password page came from, or undefined when it came
+ * from nowhere: without a `redirect_uri` (or the OAuth request standing in for one) the authorize
+ * endpoint has nothing to finish.
+ */
+function signInHref(fields: Record<string, string>, email?: string | null): string | undefined {
+  if (!fields.redirect_uri && !fields.connect_request) return undefined;
+  const params = new URLSearchParams(fields);
+  if (email) params.set('login_hint', email);
+  return `/user_management/authorize?${params.toString()}`;
+}
+
+const INVALID_LINK_PAGE = renderMessagePage({
+  title: 'Link not valid',
+  message: 'This password reset link is not valid or has already been used. Request a new one.',
+});
+
+const EXPIRED_LINK_PAGE = renderMessagePage({
+  title: 'Link expired',
+  message: 'This password reset link has expired. Request a new one.',
+});
+
+/**
+ * Issue a password reset for `user`. `POST /user_management/password_reset` and the hosted
+ * "Forgot password?" page both come here, so the record, its link and the
+ * `password_reset.created` event (emitted by the collection's insert hook) are the same for both.
+ */
+export function createPasswordReset(ctx: RouteContext, user: WorkOSUser): WorkOSPasswordReset {
+  const ws = getWorkOSStore(ctx.store);
+  const token = generateVerificationToken();
+  return ws.passwordResets.insert({
+    object: 'password_reset',
+    user_id: user.id,
+    email: user.email,
+    password_reset_token: token,
+    // Production builds this link from the password-reset redirect configured in the dashboard.
+    // The emulator has no such setting, so — like an invitation's accept_invitation_url — the
+    // link points at the emulator itself, carrying the token under the `token` query parameter
+    // the confirm endpoint documents. Under --interactive a browser opening it gets the hosted
+    // reset page.
+    password_reset_url: `${ctx.baseUrl}/user_management/password_reset/confirm?token=${token}`,
+    expires_at: expiresIn(PASSWORD_RESET_TOKEN_TTL_MINUTES),
+  });
+}
+
+/**
+ * Set a new password with a reset token, or throw the `WorkOSApiError` production answers with.
+ * `POST /user_management/password_reset/confirm` and the hosted reset page both come here, so the
+ * checks, the session revocation and the `password_reset.succeeded` event are the same for both.
+ * Returns the user as production serializes it in the confirm response.
+ */
+export function confirmPasswordReset(ctx: RouteContext, token: string, newPassword: string): Record<string, unknown> {
+  const { store } = ctx;
+  const ws = getWorkOSStore(store);
+
+  // Production looks the user up by the token, so a token it has never issued is a 404 for
+  // the user, not a 400 for the token.
+  const pr = ws.passwordResets.all().find((r) => r.password_reset_token === token);
+  if (!pr) {
+    throw new WorkOSApiError(
+      404,
+      `Could not locate user with provided token: '${token}'`,
+      'password_reset_token_not_found',
+    );
+  }
+
+  const user = ws.users.get(pr.user_id);
+  if (!user) {
+    ws.passwordResets.delete(pr.id);
+    throw notFound('User', pr.user_id);
+  }
+
+  // An expired token and a password that breaks the policy are reported together, in that
+  // order, the way production's resetter collects them before refusing.
+  const errors: ApiErrorItem[] = [];
+  if (isExpired(pr.expires_at)) {
+    errors.push({ code: 'password_reset_token_expired', message: 'The password reset token has expired.' });
+  }
+  errors.push(...passwordPolicyErrors(newPassword, user.email));
+  if (errors.length > 0) {
+    throw new WorkOSApiError(400, 'Could not reset password.', 'password_reset_error', errors);
+  }
+
+  // The response carries the user as production serializes it: the record it looked up by the
+  // token, before the reset touched it.
+  const userBeforeReset = formatUser(user);
+
+  ws.users.update(user.id, {
+    password_hash: hashPassword(newPassword),
+    // The link reached the inbox, which is the proof email verification asks for.
+    email_verified: true,
+  });
+  ws.passwordResets.delete(pr.id);
+  // The reset is how an account is taken back from whoever else is signed in to it.
+  revokeSessionsForUser(ws, user.id);
+
+  // Manual emit: the spec event fires on confirmation, not on a collection insert
+  const eventBus = store.getData<EventBus>(STORE_KEYS.eventBus);
+  eventBus?.emit({ event: EVENTS.passwordResetSucceeded, data: formatPasswordReset(pr) });
+
+  return userBeforeReset;
 }

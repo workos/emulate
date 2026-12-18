@@ -57,6 +57,7 @@ import type {
   WorkOSUser,
 } from '../entities.js';
 import { DEFAULT_ACCESS_TOKEN_TTL_SECONDS, STORE_KEYS, STORE_KEY_PREFIXES } from '../constants.js';
+import { FORGOT_PASSWORD_PATH } from './password-reset.js';
 import {
   consumeConnectAuthorizeRequest,
   getConnectAuthorizeRequest,
@@ -576,6 +577,9 @@ export function authRoutes(ctx: RouteContext): void {
       // Back to the email page with the same authorize parameters, minus the address itself:
       // "a different account" means a different email.
       const backHref = `/user_management/authorize?${new URLSearchParams(fields).toString()}`;
+      // The same authorize parameters plus the address as a `login_hint`, as the authorize
+      // endpoint takes it, so the forgot-password page can pre-fill it and lead back here.
+      const forgotHref = `${FORGOT_PASSWORD_PATH}?${new URLSearchParams({ ...fields, login_hint: user.email }).toString()}`;
       /**
        * The failure the matching API grant records, so a webhook consumer sees a browser login
        * fail the way an API one does. The page is then re-rendered rather than the callback
@@ -605,6 +609,7 @@ export function authRoutes(ctx: RouteContext): void {
             formAction: '/user_management/authorize',
             hiddenFields: { ...fields, email: user.email },
             backHref,
+            forgotHref,
             error,
           });
 
