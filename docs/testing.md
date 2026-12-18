@@ -492,7 +492,7 @@ When interactive mode is on:
 1. Your app redirects to `/sso/authorize?client_id=...&connection=...&redirect_uri=...` (or `/user_management/authorize?...`)
 2. The emulator serves a login page instead of auto-redirecting
 3. The browser (or agent) fills in the email field and submits the form
-4. With the [password option](#requiring-a-password) on, a user who has a password is asked for it next
+4. With the [password option](#requiring-a-password) on, the user is asked for a password next
 5. Under the same option, the gates the `password` grant enforces follow: an unverified mailbox is asked for its emailed code, then an enrolled second factor for its one-time code
 6. If the user belongs to more than one organization, the emulator asks which one, as hosted AuthKit does
 7. The emulator creates an auth code and redirects back to your app's callback URL
@@ -524,7 +524,7 @@ test('multi-organization login', async ({ page }) => {
 
 ### Requiring a password
 
-The login page asks for an email and nothing else, so a suite signs in as anyone with one form fill. Pass `--interactive-password` (CLI) or `interactiveAuth: { password: true }` (programmatic) to add the step hosted AuthKit puts next: a user who has a password is asked for it after the email and before any organization question.
+The login page asks for an email and nothing else, so a suite signs in as anyone with one form fill. Pass `--interactive-password` (CLI) or `interactiveAuth: { password: true }` (programmatic) to add the step hosted AuthKit puts next: the password, asked after the email and before any organization question.
 
 ```bash
 workos-emulate --interactive-password --seed workos-emulate.config.yaml
@@ -537,7 +537,7 @@ const emulator = await createEmulator({
 });
 ```
 
-- The page shows the email read-only above an `input[name="password"]`, with a "Use a different account" link back to the email page. A user without a password skips it, so a sign-up or a passwordless seed behaves exactly as before.
+- The page shows the email read-only above an `input[name="password"]`, with a "Use a different account" link back to the email page. Every user gets it, also one without a password, because hosted AuthKit does not reveal whether an account has one. No password matches such a user: any attempt fails as a wrong password does. To sign in a user without a password, give it one in the seed or through `PUT /user_management/users/:id`, or turn the option off.
 - A wrong password re-renders the page with an inline error (HTTP 401) and emits `authentication.password_failed` with `invalid_credentials`, the same event the `password` grant emits. Nothing reaches your callback until the password is right.
 - Once it is, the code the callback receives remembers how it was earned: the exchange emits `authentication.password_succeeded` rather than `authentication.oauth_succeeded`, and the response carries `"authentication_method": "Password"`.
 - The gates the `password` grant enforces apply here too, in the order hosted AuthKit shows them. A user whose `email_verified` is `false` gets a "Verify your email" page for the code that arrives on the `email_verification.created` webhook, and a user with an enrolled factor (`totp: true` in a seed) gets a one-time-code page for a fresh authentication challenge, whose code a test reads from the store as it does to finish the `mfa-totp` grant. Both pages take an `input[name="code"]`. A wrong code re-renders with an inline error (HTTP 401) and emits `authentication.email_verification_failed` or `authentication.mfa_failed`, as the matching grant would; three wrong codes lock the code as they would at the grant (`one_time_code_too_many_attempts` on the event), and the page issues a fresh one, as it does for a code that has expired. The verification page compares the user's latest code, as the grant does, so a code sent since the page sent its own (`email_verification/send`, another login) retires the page's; the code it accepts is redeemed, not dropped.

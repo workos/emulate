@@ -264,8 +264,8 @@ export interface PasswordPageOptions {
 }
 
 /**
- * The screen hosted AuthKit shows a user who has a password: after the email, before any
- * organization question. Served only when the interactive password option is on, because the
+ * The screen hosted AuthKit shows after the email, before any organization question, to every
+ * account, whether or not it has a password. Served only when the interactive password option is on, because the
  * one-step email page is what existing browser suites were written against.
  *
  * A failed attempt re-renders this page with the error inline rather than redirecting to the
