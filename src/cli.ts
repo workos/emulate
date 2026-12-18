@@ -11,6 +11,8 @@ import { validateSeedConfig, formatValidationErrors } from './workos/config-vali
 interface CliArgs {
   port: number;
   requestsPerMinute?: number;
+  webhookMaxRetries?: number;
+  webhookMaxRetryDelayMs?: number;
   host?: string;
   seed?: string;
   signingKey?: string;
@@ -61,6 +63,12 @@ Options:
   --requests-per-minute <n>
                       Requests each API key may make in a 60-second window before the emulator
                       answers 429 (default: 1000). Raise it for a large suite sharing one key.
+  --webhook-max-retries <n>
+                      Times a failed webhook delivery is retried before it is dropped
+                      (default: 3). 0 delivers once.
+  --webhook-max-retry-delay-ms <ms>
+                      Longest wait between two webhook retries; the wait starts at 1 s and
+                      doubles up to this value (default: 10000).
   --interactive, -i   Show login pages for SSO/AuthKit (for E2E browser testing)
   --interactive-password
                       Also ask a user who has a password for it on the AuthKit login page, as
@@ -76,6 +84,9 @@ Environment:
   WORKOS_EMULATE_ISSUER=<url>            Same as --issuer
   WORKOS_EMULATE_REDIRECT_HOSTS=<hosts>  Same as --redirect-hosts
   WORKOS_EMULATE_REQUESTS_PER_MINUTE=<n> Same as --requests-per-minute
+  WORKOS_EMULATE_WEBHOOK_MAX_RETRIES=<n> Same as --webhook-max-retries
+  WORKOS_EMULATE_WEBHOOK_MAX_RETRY_DELAY_MS=<ms>
+                                         Same as --webhook-max-retry-delay-ms
   NO_UPDATE_NOTIFIER=1                   Disable update checks
   WORKOS_EMULATE_DISABLE_UPDATE_CHECK=1  Disable update checks
 `);
@@ -144,6 +155,21 @@ function parseArgs(argv: string[]): CliArgs {
       const value = arg === '--requests-per-minute' ? argv[++i] : arg.slice('--requests-per-minute='.length);
       if (!value) throw new Error('--requests-per-minute requires a value');
       parsed.requestsPerMinute = parseRequestsPerMinute(value, '--requests-per-minute');
+      continue;
+    }
+
+    if (arg === '--webhook-max-retries' || arg.startsWith('--webhook-max-retries=')) {
+      const value = arg === '--webhook-max-retries' ? argv[++i] : arg.slice('--webhook-max-retries='.length);
+      if (!value) throw new Error('--webhook-max-retries requires a value');
+      parsed.webhookMaxRetries = parseWebhookMaxRetries(value, '--webhook-max-retries');
+      continue;
+    }
+
+    if (arg === '--webhook-max-retry-delay-ms' || arg.startsWith('--webhook-max-retry-delay-ms=')) {
+      const value =
+        arg === '--webhook-max-retry-delay-ms' ? argv[++i] : arg.slice('--webhook-max-retry-delay-ms='.length);
+      if (!value) throw new Error('--webhook-max-retry-delay-ms requires a value');
+      parsed.webhookMaxRetryDelayMs = parseWebhookMaxRetryDelayMs(value, '--webhook-max-retry-delay-ms');
       continue;
     }
 
@@ -227,6 +253,23 @@ function parseRequestsPerMinute(value: string, source: string): number {
     throw new Error(`Invalid ${source}: ${value} (must be a positive integer)`);
   }
   return requestsPerMinute;
+}
+
+/** The rules createEmulator enforces for `webhookRetryConfig`, applied here so the error names the flag or variable. */
+function parseWebhookMaxRetries(value: string, source: string): number {
+  const retries = Number(value);
+  if (value.trim() === '' || !Number.isSafeInteger(retries) || retries < 0) {
+    throw new Error(`Invalid ${source}: ${value} (must be a non-negative integer)`);
+  }
+  return retries;
+}
+
+function parseWebhookMaxRetryDelayMs(value: string, source: string): number {
+  const delayMs = Number(value);
+  if (value.trim() === '' || !Number.isSafeInteger(delayMs) || delayMs < 0 || delayMs > 2_147_483_647) {
+    throw new Error(`Invalid ${source}: ${value} (must be an integer from 0 to 2147483647)`);
+  }
+  return delayMs;
 }
 
 function loadSeedFile(filePath: string): EmulatorSeedConfig {
@@ -314,6 +357,18 @@ async function main(): Promise<void> {
     (requestsPerMinuteEnv
       ? parseRequestsPerMinute(requestsPerMinuteEnv, 'WORKOS_EMULATE_REQUESTS_PER_MINUTE')
       : undefined);
+  const webhookMaxRetriesEnv = process.env.WORKOS_EMULATE_WEBHOOK_MAX_RETRIES;
+  const webhookMaxRetries =
+    argv.webhookMaxRetries ??
+    (webhookMaxRetriesEnv
+      ? parseWebhookMaxRetries(webhookMaxRetriesEnv, 'WORKOS_EMULATE_WEBHOOK_MAX_RETRIES')
+      : undefined);
+  const webhookMaxRetryDelayEnv = process.env.WORKOS_EMULATE_WEBHOOK_MAX_RETRY_DELAY_MS;
+  const webhookMaxRetryDelayMs =
+    argv.webhookMaxRetryDelayMs ??
+    (webhookMaxRetryDelayEnv
+      ? parseWebhookMaxRetryDelayMs(webhookMaxRetryDelayEnv, 'WORKOS_EMULATE_WEBHOOK_MAX_RETRY_DELAY_MS')
+      : undefined);
 
   const emulator = await createEmulator({
     port: argv.port,
@@ -323,6 +378,10 @@ async function main(): Promise<void> {
     issuer,
     signingKey: signingKeyPath || kid ? { privateKey: readSigningKey(signingKeyPath), kid } : undefined,
     allowedRedirectHosts,
+    webhookRetryConfig:
+      webhookMaxRetries !== undefined || webhookMaxRetryDelayMs !== undefined
+        ? { maxRetries: webhookMaxRetries, maxDelayMs: webhookMaxRetryDelayMs }
+        : undefined,
     interactiveAuth: argv.interactivePassword ? { password: true } : argv.interactive,
   });
 

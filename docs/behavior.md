@@ -523,8 +523,10 @@ generated signing secret (returned on every read). One emulator-only relaxation:
 URL is accepted for a loopback host (`localhost`, `127.0.0.0/8`, `::1`), so a local receiver can be
 registered over the API. Seed an endpoint to point it at any other `http://` receiver, pin its
 `secret`, or subscribe it to every event with an empty `events` list. Delivery is fire-and-forget
-with a 5s timeout and no retries. Endpoints registered in a seed file do not receive events from
-that same seed file.
+with a 5s timeout. Production retries a failed delivery with exponential backoff for about three
+days; the emulator retries 3 times, 1 s doubling to 10 s, unless `--webhook-max-retries` and
+`--webhook-max-retry-delay-ms` say otherwise (see [testing.md](testing.md#caveats)). Endpoints
+registered in a seed file do not receive events from that same seed file.
 
 ## Events
 
