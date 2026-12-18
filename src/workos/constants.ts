@@ -9,6 +9,8 @@ export const STORE_KEYS = {
   interactiveAuth: 'interactiveAuth',
   /** Set alongside interactiveAuth when the AuthKit login page should also ask for a password. */
   interactivePassword: 'interactivePassword',
+  /** Set alongside interactiveAuth when the AuthKit login page should not list the stored accounts. */
+  interactiveHideAccounts: 'interactiveHideAccounts',
   allowedRedirectHosts: 'allowedRedirectHosts',
 } as const;
 
