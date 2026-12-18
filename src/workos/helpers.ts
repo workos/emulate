@@ -1,4 +1,4 @@
-import { randomBytes, randomInt, createHash, createHmac } from 'node:crypto';
+import { randomBytes, randomInt, createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { isIPv6 } from 'node:net';
 import { domainToASCII } from 'node:url';
 import bcrypt from 'bcryptjs';
@@ -737,8 +737,19 @@ export function hashPassword(password: string): string {
 
 export function verifyPassword(password: string, hash: string): boolean {
   // An imported bcrypt hash keeps its own format; a SHA-256 hex digest never starts with `$`.
-  if (BCRYPT_HASH.test(hash)) return bcrypt.compareSync(password, hash);
+  if (BCRYPT_HASH.test(hash)) return verifyBcrypt(password, hash);
   return hashPassword(password) === hash;
+}
+
+/**
+ * bcryptjs's `compareSync` returns false for every hash that is not 60 characters, and a `$2$`
+ * hash is 59 (its prefix has no minor letter). Hashing with the stored salt and comparing works for
+ * every prefix: the last 31 characters are the digest, everything before them is the salt.
+ */
+function verifyBcrypt(password: string, hash: string): boolean {
+  const computed = Buffer.from(bcrypt.hashSync(password, hash.slice(0, -31)));
+  const expected = Buffer.from(hash);
+  return computed.length === expected.length && timingSafeEqual(computed, expected);
 }
 
 /** The `password_hash_type` values production accepts, as the spec's create and update bodies list them. */

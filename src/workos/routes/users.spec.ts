@@ -329,6 +329,16 @@ describe('User routes', () => {
       }
     });
 
+    it('verifies a legacy $2$ hash, which bcryptjs alone rejects for its length', async () => {
+      // passlib's known $2$ vector: the password `test` at cost 4. A $2$ hash is 59 characters.
+      const legacy = '$2$04$5BJqKfqMQvV7nS.yUguNcuRfMMOXK0xPWavM7pOzjEi5ze5T1k8/S';
+      const email = 'legacy-2' + '@test.com';
+      const res = await create({ email, email_verified: true, password_hash: legacy, password_hash_type: 'bcrypt' });
+      expect(res.status).toBe(201);
+      expect((await signIn(email, 'test')).status).toBe(200);
+      expect((await signIn(email, 'Test')).status).toBe(400);
+    });
+
     it('accepts a bcrypt cost up to the cap and refuses one above it', async () => {
       // Only the cost digits change: the format check and the cap read the hash, not the digest.
       const atCost = (cost: number) => BCRYPT_HASH.replace('$04$', `$${String(cost).padStart(2, '0')}$`);
