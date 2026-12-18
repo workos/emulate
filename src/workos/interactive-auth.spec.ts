@@ -328,7 +328,8 @@ describe('Interactive Auth Mode with the password step', () => {
     const page = async (email: string) => {
       const res = await submit({ email });
       expect(res.status).toBe(200);
-      return (await res.text()).replaceAll(email, '<email>');
+      // The email can also appear URL-encoded, for example in a `login_hint` link.
+      return (await res.text()).replaceAll(encodeURIComponent(email), '<email>').replaceAll(email, '<email>');
     };
     // Hosted AuthKit does not reveal whether an account has a password, so the two pages match.
     const passwordless = await page('open@example.com');
