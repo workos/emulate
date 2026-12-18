@@ -63,6 +63,7 @@ import { DEFAULT_AGENT_SESSION_SETTINGS, revokeAgentSessionsForUserSession } fro
 import {
   generateVerificationToken,
   hashPassword,
+  importedPasswordHash,
   invitationExpiresIn,
   INVITATION_DEFAULT_EXPIRY_DAYS,
   formatUser,
@@ -193,6 +194,12 @@ export interface WorkOSSeedUser {
   first_name?: string;
   last_name?: string;
   password?: string;
+  /**
+   * A password hash imported from another system, as `POST /user_management/users` accepts it,
+   * with `password_hash_type`. Only `bcrypt` is supported. Mutually exclusive with `password`.
+   */
+  password_hash?: string;
+  password_hash_type?: string;
   email_verified?: boolean;
   external_id?: string;
   metadata?: Record<string, string>;
@@ -616,7 +623,8 @@ export function seedFromConfig(store: Store, _baseUrl: string, config: WorkOSSee
         external_id: userConfig.external_id ?? null,
         metadata: userConfig.metadata ?? {},
         locale: null,
-        password_hash: userConfig.password ? hashPassword(userConfig.password) : null,
+        password_hash:
+          importedPasswordHash({ ...userConfig }) ?? (userConfig.password ? hashPassword(userConfig.password) : null),
         impersonator: userConfig.impersonator ?? null,
         oauth_provider: userConfig.oauth_provider ?? null,
       });

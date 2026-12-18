@@ -110,6 +110,24 @@ A JWT template reads the same fact as `user.identities` — a provider→`idp_id
 provider the user has not linked, so `{{ user.identities.GoogleOAuth }}` renders the id and an
 unlinked provider renders a claim the emulator drops.
 
+## Imported password hashes
+
+A user can carry a bcrypt hash from another system instead of a plain `password`, as
+`POST /user_management/users` accepts it (see
+[Imported password hashes](behavior.md#imported-password-hashes)). The user then signs in with the
+password behind the hash.
+
+```yaml
+users:
+  - email: migrated@example.com
+    password_hash: '$2b$10$NSIwICbIt9Txh.6/hKkwV.y74xGiqk9qj2tmBJLfn2WB20nfklux.' # bcrypt of test123
+    password_hash_type: bcrypt
+    email_verified: true
+```
+
+The boot fails with the reason the API would give for a malformed hash, an unsupported type, or a
+hash together with `password`.
+
 ## Seeded MFA factors
 
 Set `totp: true` on a user to enroll a TOTP authentication factor at boot, exactly as
