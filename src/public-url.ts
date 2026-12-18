@@ -19,3 +19,12 @@ export function normalizePublicUrl(value: string, source: string): string {
   }
   return `${url.origin}${url.pathname}`.replace(/\/+$/, '');
 }
+
+/**
+ * `path` under the path of `baseUrl`, for a form action, link or redirect a browser follows. Behind
+ * a proxy that serves the emulator at `https://example.test/workos` and strips `/workos`, the bare
+ * path would leave the prefix and miss the emulator. Without a path in `baseUrl` it is `path`.
+ */
+export function publicPath(baseUrl: string, path: string): string {
+  return `${new URL(baseUrl).pathname.replace(/\/+$/, '')}${path}`;
+}

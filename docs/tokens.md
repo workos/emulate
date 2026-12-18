@@ -277,4 +277,6 @@ Programmatically, `createEmulator({ publicUrl: 'https://workos.dev.example.test'
 The value must be an absolute `http` or `https` URL without a query, fragment or credentials, or the
 emulator refuses to start; a trailing slash is dropped. A path is kept, and a proxy serving the
 emulator under it must strip it before forwarding, since the routes themselves are mounted at `/`.
+The hosted password reset pages put the path in front of every form action, link and redirect they
+send a browser to. The sign-in pages do not yet: their forms post to the bare path.
 The emulator still listens where `--host` and `--port` say: the public URL only changes the links.

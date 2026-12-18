@@ -58,6 +58,7 @@ import type {
 } from '../entities.js';
 import { DEFAULT_ACCESS_TOKEN_TTL_SECONDS, STORE_KEYS, STORE_KEY_PREFIXES } from '../constants.js';
 import { REQUEST_RESET_PATH, signInNotice } from './password-reset.js';
+import { publicPath } from '../../public-url.js';
 import {
   consumeConnectAuthorizeRequest,
   getConnectAuthorizeRequest,
@@ -579,7 +580,8 @@ export function authRoutes(ctx: RouteContext): void {
       const backHref = `/user_management/authorize?${new URLSearchParams(fields).toString()}`;
       // The same authorize parameters plus the address as a `login_hint`, as the authorize
       // endpoint takes it, so the reset-password page can pre-fill it and lead back here.
-      const resetHref = `${REQUEST_RESET_PATH}?${new URLSearchParams({ ...fields, login_hint: user.email }).toString()}`;
+      // Under the public URL's path, like every link of the reset pages.
+      const resetHref = `${publicPath(ctx.baseUrl, REQUEST_RESET_PATH)}?${new URLSearchParams({ ...fields, login_hint: user.email }).toString()}`;
       /**
        * The failure the matching API grant records, so a webhook consumer sees a browser login
        * fail the way an API one does. The page is then re-rendered rather than the callback

@@ -347,6 +347,123 @@ describe('Hosted password reset pages', () => {
   });
 });
 
+describe('Hosted password reset pages behind a public URL with a path', () => {
+  // A proxy serves the emulator at https://example.test/workos and strips /workos before it
+  // forwards, so every path a browser is sent to must carry the prefix, and the emulator gets it
+  // without one.
+  const PREFIX = '/workos';
+  const PUBLIC = `https://example.test${PREFIX}`;
+  let emulator: Emulator;
+
+  beforeAll(async () => {
+    emulator = await createEmulator({
+      port: 0,
+      publicUrl: PUBLIC,
+      interactiveAuth: { password: true },
+      seed: { users: [{ email: 'prefixed@example.com', password: OLD_PASSWORD, email_verified: true }] },
+    });
+  });
+
+  afterAll(async () => {
+    await emulator.close();
+  });
+
+  /** What the proxy forwards for a path the browser asks for: the path without the prefix. */
+  const viaProxy = (browserPath: string) => {
+    expect(browserPath).toStartWith(`${PREFIX}/`);
+    return new URL(browserPath.slice(PREFIX.length), emulator.url);
+  };
+  const actionOf = (html: string) => unescape(html.match(/<form method="POST" action="([^"]*)">/)?.[1] ?? '');
+  const linkOf = (html: string, label: string) =>
+    unescape(html.match(new RegExp(`<a class="switch" href="([^"]*)">${label}</a>`))?.[1] ?? '');
+  const post = (browserPath: string, fields: Record<string, string>) =>
+    fetch(viaProxy(browserPath), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(fields),
+      redirect: 'manual',
+    });
+  const redirectTo = (res: Response) => {
+    expect(res.status).toBe(302);
+    return res.headers.get('location') ?? '';
+  };
+
+  it('keeps the prefix on every form, link and redirect of the reset pages', async () => {
+    // The password step, as the proxy forwards it, links to the reset-password page under the prefix.
+    const step = await fetch(new URL('/user_management/authorize', emulator.url), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ email: 'prefixed@example.com', redirect_uri: REDIRECT_URI, state: 's1' }),
+    });
+    const requestHref = linkOf(await step.text(), 'Reset password');
+    expect(requestHref).toStartWith(`${PREFIX}/user_management/authorize/reset-password?`);
+
+    const requestPage = await (await fetch(viaProxy(requestHref))).text();
+    expect(actionOf(requestPage)).toBe(`${PREFIX}/user_management/authorize/reset-password`);
+    expect(linkOf(requestPage, 'Back to sign in')).toStartWith(`${PREFIX}/user_management/authorize?`);
+
+    // An empty submit re-renders the page with the same prefixed form.
+    const empty = await post(actionOf(requestPage), { ...hiddenFields(requestPage), email: '' });
+    expect(empty.status).toBe(400);
+    const emptyPage = await empty.text();
+    expect(actionOf(emptyPage)).toBe(`${PREFIX}/user_management/authorize/reset-password`);
+    expect(linkOf(emptyPage, 'Back to sign in')).toStartWith(`${PREFIX}/user_management/authorize?`);
+
+    const sent = redirectTo(
+      await post(actionOf(requestPage), { ...hiddenFields(requestPage), email: 'prefixed@example.com' }),
+    );
+    expect(sent).toStartWith(`${PREFIX}/user_management/authorize?`);
+    expect(await (await fetch(viaProxy(sent))).text()).toContain(EMAIL_SENT);
+
+    // The link in the email opens under the prefix too, and its form posts there.
+    const created = getWorkOSStore(emulator.store)
+      .events.all()
+      .filter((e) => e.event === 'password_reset.created')
+      .at(-1)!.data as { password_reset_url: string };
+    expect(created.password_reset_url).toStartWith(`${PUBLIC}/reset-password?token=`);
+    const resetUrl = new URL(created.password_reset_url);
+    const resetPage = await (await fetch(viaProxy(`${resetUrl.pathname}${resetUrl.search}`))).text();
+    expect(actionOf(resetPage)).toBe(`${PREFIX}/user_management/authorize/password_reset`);
+
+    // A mismatch re-renders the page with the same prefixed form.
+    const retry = await post(actionOf(resetPage), {
+      ...hiddenFields(resetPage),
+      new_password: NEW_PASSWORD,
+      password_match: 'something else',
+    });
+    expect(retry.status).toBe(400);
+    expect(actionOf(await retry.text())).toBe(`${PREFIX}/user_management/authorize/password_reset`);
+
+    const updated = redirectTo(
+      await post(actionOf(resetPage), {
+        ...hiddenFields(resetPage),
+        new_password: NEW_PASSWORD,
+        password_match: NEW_PASSWORD,
+      }),
+    );
+    expect(updated).toStartWith(`${PREFIX}/user_management/authorize?`);
+    expect(await (await fetch(viaProxy(updated))).text()).toContain(PASSWORD_UPDATED);
+  });
+
+  it('keeps the prefix when there is no sign-in to return to', async () => {
+    const res = await fetch(`${emulator.url}/user_management/password_reset`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${emulator.apiKey}` },
+      body: JSON.stringify({ email: 'prefixed@example.com' }),
+    });
+    const { password_reset_token } = (await res.json()) as { password_reset_token: string };
+    const updated = redirectTo(
+      await post(`${PREFIX}/user_management/authorize/password_reset`, {
+        token: password_reset_token,
+        new_password: NEW_PASSWORD,
+        password_match: NEW_PASSWORD,
+      }),
+    );
+    expect(updated).toBe(`${PREFIX}/user_management/authorize/reset-password?message=password_updated`);
+    expect((await fetch(viaProxy(updated))).status).toBe(200);
+  });
+});
+
 describe('Hosted password reset pages outside interactive mode', () => {
   let emulator: Emulator;
 

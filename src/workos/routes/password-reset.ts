@@ -16,6 +16,7 @@ import { passwordPolicyErrors } from '../password-policy.js';
 import { STORE_KEYS, STORE_KEY_PREFIXES, EVENTS } from '../constants.js';
 import type { EventBus } from '../event-bus.js';
 import type { WorkOSPasswordReset, WorkOSUser } from '../entities.js';
+import { publicPath as publicUrlPath } from '../../public-url.js';
 import { renderRequestResetPage, renderMessagePage, renderResetPasswordPage } from '../login-page.js';
 
 /** Production's `PASSWORD_RESET_TOKEN_EXPIRATION_IN_MINUTES` (`userland-password-resetter.ts`). */
@@ -73,6 +74,8 @@ export function passwordResetRoutes(ctx: RouteContext): void {
   const { app, store } = ctx;
   const ws = getWorkOSStore(store);
   const interactive = () => store.getData<boolean>(STORE_KEYS.interactiveAuth) === true;
+  // Read per request: the base is only final once the server is bound.
+  const publicPath = (path: string) => publicUrlPath(ctx.baseUrl, path);
 
   /**
    * Where a reset-password step ends: the sign-in it came from with `message` set, as hosted
@@ -81,7 +84,7 @@ export function passwordResetRoutes(ctx: RouteContext): void {
    */
   const finish = (c: Context, signIn: string | undefined, message: string) => {
     if (signIn) return c.redirect(`${signIn}&message=${message}`, 302);
-    return c.redirect(`${REQUEST_RESET_PATH}?message=${message}`, 302);
+    return c.redirect(`${publicPath(REQUEST_RESET_PATH)}?message=${message}`, 302);
   };
 
   // The hosted reset page, served under --interactive like the login pages.
@@ -91,7 +94,7 @@ export function passwordResetRoutes(ctx: RouteContext): void {
     if (!pr || !ws.users.get(pr.user_id)) return c.html(INVALID_LINK_PAGE, 404);
     if (isExpired(pr.expires_at)) return c.html(EXPIRED_LINK_PAGE, 400);
     return c.html(
-      renderResetPasswordPage({ token: resetToken, formAction: RESET_PASSWORD_FORM_PATH, email: pr.email }),
+      renderResetPasswordPage({ token: resetToken, formAction: publicPath(RESET_PASSWORD_FORM_PATH), email: pr.email }),
     );
   };
   app.get(RESET_PASSWORD_PAGE_PATH, (c) => (interactive() ? resetPage(c) : c.notFound()));
@@ -107,7 +110,12 @@ export function passwordResetRoutes(ctx: RouteContext): void {
     const chosen = field('new_password');
     const pr = findReset(ws, resetToken);
     const page = (error: string) =>
-      renderResetPasswordPage({ token: resetToken, formAction: RESET_PASSWORD_FORM_PATH, email: pr?.email, error });
+      renderResetPasswordPage({
+        token: resetToken,
+        formAction: publicPath(RESET_PASSWORD_FORM_PATH),
+        email: pr?.email,
+        error,
+      });
 
     if (!chosen) return c.html(page('Enter a new password.'), 400);
     // Checked before the token is spent, so a typo costs the user nothing but a retry.
@@ -141,9 +149,9 @@ export function passwordResetRoutes(ctx: RouteContext): void {
     return c.html(
       renderRequestResetPage({
         emailHint: query.get('login_hint') ?? undefined,
-        formAction: REQUEST_RESET_PATH,
+        formAction: publicPath(REQUEST_RESET_PATH),
         hiddenFields: fields,
-        backHref: signInHref(fields, query.get('login_hint')),
+        backHref: signInHref(publicPath, fields, query.get('login_hint')),
       }),
     );
   });
@@ -155,7 +163,11 @@ export function passwordResetRoutes(ctx: RouteContext): void {
     const email = typeof form.email === 'string' ? form.email.trim() : '';
     if (!email) {
       return c.html(
-        renderRequestResetPage({ formAction: REQUEST_RESET_PATH, hiddenFields: fields, backHref: signInHref(fields) }),
+        renderRequestResetPage({
+          formAction: publicPath(REQUEST_RESET_PATH),
+          hiddenFields: fields,
+          backHref: signInHref(publicPath, fields),
+        }),
         400,
       );
     }
@@ -163,7 +175,7 @@ export function passwordResetRoutes(ctx: RouteContext): void {
     // The same reset the API creates, so `password_reset.created` reaches webhooks as it would
     // for POST /user_management/password_reset. The redirect is the same for an unknown address,
     // as hosted AuthKit's is, so it does not tell a visitor which addresses have accounts.
-    const signIn = signInHref(fields, email);
+    const signIn = signInHref(publicPath, fields, email);
     const user = findUserByEmail(ws, email);
     if (user) {
       const pr = createPasswordReset(ctx, user);
@@ -228,13 +240,17 @@ function signInFields(read: (name: string) => string | null): Record<string, str
 /**
  * The email page of the sign-in the reset-password page came from, or undefined when it came
  * from nowhere: without a `redirect_uri` (or the OAuth request standing in for one) the authorize
- * endpoint has nothing to finish.
+ * endpoint has nothing to finish. `publicPath` puts the path under the public URL's path.
  */
-function signInHref(fields: Record<string, string>, email?: string | null): string | undefined {
+function signInHref(
+  publicPath: (path: string) => string,
+  fields: Record<string, string>,
+  email?: string | null,
+): string | undefined {
   if (!fields.redirect_uri && !fields.connect_request) return undefined;
   const params = new URLSearchParams(fields);
   if (email) params.set('login_hint', email);
-  return `/user_management/authorize?${params.toString()}`;
+  return `${publicPath('/user_management/authorize')}?${params.toString()}`;
 }
 
 const INVALID_LINK_PAGE = renderMessagePage({
