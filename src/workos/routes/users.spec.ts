@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { BadRequestException } from '@workos-inc/node';
 import { createServer, type ApiKeyMap, type Store } from '../../core/index.js';
 import { workosPlugin } from '../index.js';
+import { MAX_IMPORTED_BCRYPT_COST } from '../helpers.js';
 import { getWorkOSStore } from '../store.js';
 import { sdkClient } from '../sdk.test-utils.js';
 
@@ -326,6 +327,34 @@ describe('User routes', () => {
         ).toBe(201);
         expect((await signIn(email, 'test123')).status).toBe(200);
       }
+    });
+
+    it('accepts a bcrypt cost up to the cap and refuses one above it', async () => {
+      // Only the cost digits change: the format check and the cap read the hash, not the digest.
+      const atCost = (cost: number) => BCRYPT_HASH.replace('$04$', `$${String(cost).padStart(2, '0')}$`);
+      const atCap = await create({
+        email: 'cost-cap' + '@test.com',
+        password_hash: atCost(MAX_IMPORTED_BCRYPT_COST),
+        password_hash_type: 'bcrypt',
+      });
+      expect(atCap.status).toBe(201);
+
+      const aboveCap = await create({
+        email: 'cost-above-cap' + '@test.com',
+        password_hash: atCost(MAX_IMPORTED_BCRYPT_COST + 1),
+        password_hash_type: 'bcrypt',
+      });
+      expect(aboveCap.status).toBe(400);
+      const body = await json(aboveCap);
+      expect(body.code).toBe('invalid_password_hash');
+      expect(body.message).toContain(`at most ${MAX_IMPORTED_BCRYPT_COST}`);
+
+      const updated = await update((await json(atCap)).id, {
+        password_hash: atCost(MAX_IMPORTED_BCRYPT_COST + 1),
+        password_hash_type: 'bcrypt',
+      });
+      expect(updated.status).toBe(400);
+      expect((await json(updated)).code).toBe('invalid_password_hash');
     });
 
     it('refuses a malformed bcrypt hash with invalid_password_hash', async () => {

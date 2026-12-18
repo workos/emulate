@@ -751,6 +751,13 @@ const PASSWORD_HASH_TYPES = ['bcrypt', 'firebase-scrypt', 'ssha', 'ssha256', 'sc
 const BCRYPT_HASH = /^\$2[aby]?\$(0[4-9]|[12]\d|3[01])\$[./A-Za-z0-9]{53}$/;
 
 /**
+ * The highest bcrypt cost an import may carry. Production accepts more, but the emulator verifies
+ * a password on its single thread: bcryptjs takes about 0.1 s at cost 10, 0.4 s at 12, 1.8 s at 14
+ * and 7.4 s at 16, and every other request waits that long. 12 covers the common library defaults.
+ */
+export const MAX_IMPORTED_BCRYPT_COST = 12;
+
+/**
  * The hash to store for a create or update body that imports one (`password_hash` with
  * `password_hash_type`), or undefined when the body does not import one. The checks follow the
  * spec: `password` excludes both hash fields, and `password_salt_position` needs a hash. Only
@@ -807,6 +814,13 @@ export function importedPasswordHash(body: Record<string, unknown>): string | un
   }
   if (!BCRYPT_HASH.test(hash)) {
     throw new WorkOSApiError(400, 'The password hash is not a valid bcrypt hash.', 'invalid_password_hash');
+  }
+  if (Number(hash.split('$')[2]) > MAX_IMPORTED_BCRYPT_COST) {
+    throw new WorkOSApiError(
+      400,
+      `The emulator accepts bcrypt hashes with a cost of at most ${MAX_IMPORTED_BCRYPT_COST}.`,
+      'invalid_password_hash',
+    );
   }
   return hash;
 }

@@ -67,8 +67,12 @@ The email-change confirm and send endpoints and the waitlist endpoints are not i
 `POST /user_management/users` and `PUT /user_management/users/{id}` accept `password_hash` with
 `password_hash_type`, as production does, so a user migrated from another system signs in with the
 password it already had, through the `password` grant and the interactive password page alike. The
-emulator verifies `bcrypt` (`$2$`, `$2a$`, `$2b$`, `$2y$`, cost 04 to 31). The password policy above
-does not apply: a hash cannot be measured for strength.
+emulator verifies `bcrypt` (`$2$`, `$2a$`, `$2b$`, `$2y$`). The password policy above does not apply:
+a hash cannot be measured for strength.
+
+The emulator accepts a bcrypt cost from 04 to 12 only. Production also accepts higher costs, but the
+emulator checks a password on its single thread, and at cost 14 one sign-in takes about 2 seconds
+(7 seconds at 16) while every other request waits. Rehash a fixture at cost 12 or lower.
 
 | Request                                                                                      | Status | Code / field                                    |
 | -------------------------------------------------------------------------------------------- | ------ | ----------------------------------------------- |
@@ -76,6 +80,7 @@ does not apply: a hash cannot be measured for strength.
 | `password` with `password_hash_type`                                                         | 400    | `password_and_password_hash_type_provided`      |
 | `password_salt_position` without `password_hash`                                             | 400    | `password_salt_position_requires_password_hash` |
 | `bcrypt` with a value that is not a bcrypt hash                                              | 400    | `invalid_password_hash`                         |
+| `bcrypt` with a cost above 12 (production accepts it)                                        | 400    | `invalid_password_hash` (emulator-only refusal) |
 | `password_hash` or `password_hash_type` alone, or a type outside the spec's list             | 422    | `password_hash` / `password_hash_type`          |
 | `firebase-scrypt`, `ssha`, `ssha256`, `scrypt`, `pbkdf2`, `argon2` (production accepts them) | 422    | `password_hash_type` (emulator-only refusal)    |
 

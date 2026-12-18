@@ -125,8 +125,8 @@ users:
     email_verified: true
 ```
 
-The boot fails with the reason the API would give for a malformed hash, an unsupported type, or a
-hash together with `password`.
+The boot fails with the reason the API would give for a malformed hash, a bcrypt cost above 12, an
+unsupported type, or a hash together with `password`.
 
 ## Seeded MFA factors
 
