@@ -297,6 +297,26 @@ describe('EventBus', () => {
       expect(bodies().some((body) => body.includes('user.deleted'))).toBe(true);
     });
 
+    it('starts no delivery after stopDeliveries, while cancelPendingDeliveries lets later ones run', async () => {
+      failingFetch();
+      const { bus, deliver } = setup({ maxRetries: 0 });
+
+      bus.cancelPendingDeliveries();
+      bus.emit({ event: 'user.created', data: {} });
+      await deliver.mock.results[0].value;
+      expect(attempts()).toBe(1);
+
+      bus.stopDeliveries();
+      bus.emit({ event: 'user.updated', data: {} });
+      await deliver.mock.results[1].value;
+      // A cancel after the stop, as a reset() would send, does not start deliveries again.
+      bus.cancelPendingDeliveries();
+      bus.emit({ event: 'user.deleted', data: {} });
+      await deliver.mock.results[2].value;
+      expect(attempts()).toBe(1);
+      expect(bus.getDeadLetterQueue()).toHaveLength(1);
+    });
+
     it('aborts an attempt still waiting for a response when cancelled', async () => {
       const bus = new EventBus(store);
       getWorkOSStore(store).webhookEndpoints.insert({

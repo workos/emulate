@@ -43,8 +43,13 @@ export class EventBus {
   private deadLetterQueue: Array<{ endpoint: WorkOSWebhookEndpoint; event: WorkOSEvent; error: Error }> = [];
   private retryConfig: Partial<WebhookRetryConfig> | undefined;
   private debugMode: boolean;
-  /** Aborted by `cancelPendingDeliveries`, which ends every attempt and backoff in flight. */
+  /**
+   * Aborted by `cancelPendingDeliveries`, which ends every attempt and backoff in flight and starts
+   * a new controller, and by `stopDeliveries`, after which it stays aborted so no delivery starts.
+   */
   private pending = new AbortController();
+  /** Set by `stopDeliveries`: the bus then never starts a new controller, so no delivery starts again. */
+  private stopped = false;
 
   constructor(
     private store: Store,
@@ -204,7 +209,17 @@ export class EventBus {
    */
   cancelPendingDeliveries(): void {
     this.pending.abort();
-    this.pending = new AbortController();
+    if (!this.stopped) this.pending = new AbortController();
+  }
+
+  /**
+   * Cancel every delivery in flight and refuse new ones for good. `close()` calls this: a request
+   * that the server is still finishing can emit an event after it, and that event must not start
+   * a delivery or a retry timer once the emulator is closed.
+   */
+  stopDeliveries(): void {
+    this.stopped = true;
+    this.pending.abort();
   }
 
   /** Get the dead letter queue for inspection/testing */

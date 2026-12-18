@@ -330,8 +330,9 @@ export async function createEmulator(options: EmulatorOptions = {}): Promise<Emu
     close() {
       // A delay in flight holds its connection open, and `server.close()` waits for it.
       cancelPendingDelays(store);
-      // A webhook retry waiting out its backoff holds a timer that would outlive the server.
-      eventBus?.cancelPendingDeliveries();
+      // A webhook retry waiting out its backoff holds a timer that would outlive the server, and a
+      // request the server is still finishing could start a new delivery: stop them for good.
+      eventBus?.stopDeliveries();
       return closeServers();
     },
     addErrorHook(hook: ErrorHookInput): ErrorHook {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { createServer } from 'node:http';
 import { runCli, withCli } from './cli.test-utils.js';
 import { createEmulator } from './index.js';
+import { getWorkOSStore } from './workos/store.js';
 
 /** A receiver that answers every delivery with a 500, so each one is retried until the budget runs out. */
 async function failingReceiver() {
@@ -84,6 +85,47 @@ describe('webhook retry options', () => {
       emulator.reset();
       await Bun.sleep(1500);
       expect(receiver.hits()).toBe(1);
+    } finally {
+      await emulator.close();
+      await receiver.close();
+    }
+  });
+
+  it('close() refuses a delivery that an event emitted after it would start', async () => {
+    const receiver = await failingReceiver();
+    const emulator = await createEmulator({ port: 0, webhookRetryConfig: { maxRetries: 0 } });
+    try {
+      await triggerDelivery(emulator, receiver.url);
+      await waitForHits(receiver.hits, 1);
+    } finally {
+      await emulator.close();
+    }
+    // As a request that the server finishes after close() started would: the insert emits organization.created.
+    getWorkOSStore(emulator.store).organizations.insert({
+      object: 'organization',
+      name: 'Late',
+      external_id: null,
+      metadata: {},
+      stripe_customer_id: null,
+      allow_profiles_outside_organization: false,
+      entitlements: [],
+    });
+    await Bun.sleep(300);
+    expect(receiver.hits()).toBe(1);
+    await receiver.close();
+  });
+
+  it('reset() keeps delivering the events emitted after it', async () => {
+    const receiver = await failingReceiver();
+    const emulator = await createEmulator({ port: 0, webhookRetryConfig: { maxRetries: 0 } });
+    try {
+      await triggerDelivery(emulator, receiver.url);
+      await waitForHits(receiver.hits, 1);
+      emulator.reset();
+      // reset() drops the endpoint with the rest of the store, so register it again.
+      await triggerDelivery(emulator, receiver.url);
+      await settle(receiver.hits, 2);
+      expect(receiver.hits()).toBe(2);
     } finally {
       await emulator.close();
       await receiver.close();
