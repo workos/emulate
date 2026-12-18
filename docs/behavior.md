@@ -62,6 +62,28 @@ The email-change confirm and send endpoints and the waitlist endpoints are not i
 
 `POST /user_management/users`, `PUT /user_management/users/{id}` and `POST /user_management/password_reset/confirm` refuse a password production would refuse, at the settings a new environment is born with: at least 10 characters, at most 72 bytes (bcrypt's limit), not containing the account's email address, and a [zxcvbn](https://github.com/zxcvbn-ts/zxcvbn) score of 3 or more — scored with the same library, dictionaries and keyboard graphs production configures, so the same passwords pass and fail (`correct horse battery staple` passes; `password123` does not). The create and update routes answer `400 password_strength_error` and the reset `400 password_reset_error`, each with an `errors` array naming every broken rule (`password_too_short`, `password_too_long`, `password_contains_email`, `password_too_weak`, and on the reset `password_reset_token_expired`) with production's detail fields (`minimum_length`, `warning`, `suggestions`). The breached-password lookup (`password_pwned`) is not performed: it is off by default in production and needs the network. Seeded `password:` values are written as given, so a seed's `test123` still signs in; only what arrives over the API is checked.
 
+### Imported password hashes
+
+`POST /user_management/users` and `PUT /user_management/users/{id}` accept `password_hash` with
+`password_hash_type`, as production does, so a user migrated from another system signs in with the
+password it already had, through the `password` grant and the interactive password page alike. The
+emulator verifies `bcrypt` (`$2$`, `$2a$`, `$2b$`, `$2y$`). The password policy above does not apply:
+a hash cannot be measured for strength.
+
+The emulator accepts a bcrypt cost from 04 to 12 only. Production also accepts higher costs, but the
+emulator checks a password on its single thread, and at cost 14 one sign-in takes about 2 seconds
+(7 seconds at 16) while every other request waits. Rehash a fixture at cost 12 or lower.
+
+| Request                                                                                      | Status | Code / field                                    |
+| -------------------------------------------------------------------------------------------- | ------ | ----------------------------------------------- |
+| `password` with `password_hash`                                                              | 400    | `password_and_password_hash_provided`           |
+| `password` with `password_hash_type`                                                         | 400    | `password_and_password_hash_type_provided`      |
+| `password_salt_position` without `password_hash`                                             | 400    | `password_salt_position_requires_password_hash` |
+| `bcrypt` with a value that is not a bcrypt hash                                              | 400    | `invalid_password_hash`                         |
+| `bcrypt` with a cost above 12 (production accepts it)                                        | 400    | `invalid_password_hash` (emulator-only refusal) |
+| `password_hash` or `password_hash_type` alone, or a type outside the spec's list             | 422    | `password_hash` / `password_hash_type`          |
+| `firebase-scrypt`, `ssha`, `ssha256`, `scrypt`, `pbkdf2`, `argon2` (production accepts them) | 422    | `password_hash_type` (emulator-only refusal)    |
+
 A password reset token lasts 15 minutes. Confirming one sets the password, signs the user out of every session (each emits `session.revoked`), and verifies the email, as production does; a token the emulator never issued is a `404 password_reset_token_not_found`.
 
 ## Authentication

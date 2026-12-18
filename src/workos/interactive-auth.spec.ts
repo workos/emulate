@@ -2,6 +2,7 @@
  * Tests for interactive auth mode (HTML login pages)
  */
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
+import bcrypt from 'bcryptjs';
 import { createEmulator, type Emulator } from '../index.js';
 import { getWorkOSStore } from './store.js';
 import { STORE_KEY_PREFIXES } from './constants.js';
@@ -278,6 +279,13 @@ describe('Interactive Auth Mode with the password step', () => {
           { email: 'multi@example.com', password: 'correct-horse', email_verified: true },
           { email: 'unverified@example.com', password: 'correct-horse' },
           { email: 'mfa@example.com', password: 'correct-horse', email_verified: true, totp: true },
+          // A hash imported from another system, as POST /user_management/users accepts one.
+          {
+            email: 'seeded-hash@example.com',
+            password_hash: bcrypt.hashSync('seeded passphrase', 4),
+            password_hash_type: 'bcrypt',
+            email_verified: true,
+          },
           // Every gate at once: an unverified mailbox, a second factor, and two organizations.
           { email: 'gated@example.com', password: 'correct-horse', totp: true },
         ],
@@ -325,6 +333,53 @@ describe('Interactive Auth Mode with the password step', () => {
     expect(failed).toHaveLength(1);
     expect(failed[0].event).toBe('authentication.password_failed');
     expect(failed[0].data).toMatchObject({ email: 'locked@example.com', error: { code: 'invalid_credentials' } });
+  });
+
+  it('checks the password against an imported bcrypt hash, seeded or created through the API', async () => {
+    await createUser('api-hash@example.com', {
+      password_hash: bcrypt.hashSync('api passphrase', 4),
+      password_hash_type: 'bcrypt',
+      email_verified: true,
+    });
+    for (const [email, password] of [
+      ['seeded-hash@example.com', 'seeded passphrase'],
+      ['api-hash@example.com', 'api passphrase'],
+    ]) {
+      expect((await submit({ email })).status).toBe(200);
+      const wrong = await submit({ email, password: 'not the passphrase' });
+      expect(wrong.status).toBe(401);
+      expect(await wrong.text()).toContain('aria-invalid="true"');
+      const right = await submit({ email, password });
+      expect(right.status).toBe(302);
+      expect(right.headers.get('location')).toContain('code=');
+    }
+  });
+
+  it('refuses to boot with a malformed seeded hash', async () => {
+    await expect(
+      createEmulator({
+        port: 0,
+        seed: { users: [{ email: 'bad-hash@example.com', password_hash: 'not-a-hash', password_hash_type: 'bcrypt' }] },
+      }),
+    ).rejects.toThrow('users[0].password_hash');
+  });
+
+  it('names the seeded field and the reason in the boot error, never the hash', async () => {
+    // A well-formed hash above the cost cap: the refusal that would print a real credential.
+    const hash = bcrypt.hashSync('seeded passphrase', 4).replace('$04$', '$13$');
+    const boot = createEmulator({
+      port: 0,
+      seed: { users: [{ email: 'too-costly' + '@test.com', password_hash: hash, password_hash_type: 'bcrypt' }] },
+    });
+    const error: Error = await boot.then(
+      () => new Error('the emulator booted'),
+      (thrown: Error) => thrown,
+    );
+    expect(error.message).toContain(
+      'users[0].password_hash: The emulator accepts bcrypt hashes with a cost of at most 12.',
+    );
+    expect(error.message).not.toContain(hash);
+    expect(error.message).not.toContain(hash.slice(7));
   });
 
   it('mints a code after the right password, and the exchange reports Password', async () => {

@@ -1,6 +1,7 @@
-import { randomBytes, randomInt, createHash, createHmac } from 'node:crypto';
+import { randomBytes, randomInt, createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { isIPv6 } from 'node:net';
 import { domainToASCII } from 'node:url';
+import bcrypt from 'bcryptjs';
 import {
   PlainApiError,
   WorkOSApiError,
@@ -735,7 +736,104 @@ export function hashPassword(password: string): string {
 }
 
 export function verifyPassword(password: string, hash: string): boolean {
+  // An imported bcrypt hash keeps its own format; a SHA-256 hex digest never starts with `$`.
+  if (BCRYPT_HASH.test(hash)) return verifyBcrypt(password, hash);
   return hashPassword(password) === hash;
+}
+
+/**
+ * bcryptjs's `compareSync` returns false for every hash that is not 60 characters, and a `$2$`
+ * hash is 59 (its prefix has no minor letter). Hashing with the stored salt and comparing works for
+ * every prefix: the last 31 characters are the digest, everything before them is the salt.
+ */
+function verifyBcrypt(password: string, hash: string): boolean {
+  const computed = Buffer.from(bcrypt.hashSync(password, hash.slice(0, -31)));
+  const expected = Buffer.from(hash);
+  return computed.length === expected.length && timingSafeEqual(computed, expected);
+}
+
+/** The `password_hash_type` values production accepts, as the spec's create and update bodies list them. */
+const PASSWORD_HASH_TYPES = ['bcrypt', 'firebase-scrypt', 'ssha', 'ssha256', 'scrypt', 'pbkdf2', 'argon2'];
+
+/**
+ * A bcrypt hash in modular crypt format: `$2$`, `$2a$`, `$2b$` or `$2y$`, a cost from 04 to 31,
+ * then 53 characters of salt and digest in bcrypt's base64 alphabet.
+ */
+const BCRYPT_HASH = /^\$2[aby]?\$(0[4-9]|[12]\d|3[01])\$[./A-Za-z0-9]{53}$/;
+
+/**
+ * The highest bcrypt cost an import may carry. Production accepts more, but the emulator verifies
+ * a password on its single thread: bcryptjs takes about 0.1 s at cost 10, 0.4 s at 12, 1.8 s at 14
+ * and 7.4 s at 16, and every other request waits that long. 12 covers the common library defaults.
+ */
+export const MAX_IMPORTED_BCRYPT_COST = 12;
+
+/**
+ * The hash to store for a create or update body that imports one (`password_hash` with
+ * `password_hash_type`), or undefined when the body does not import one. The checks follow the
+ * spec: `password` excludes both hash fields, and `password_salt_position` needs a hash. Only
+ * `bcrypt` can be verified by the emulator, so the other production types are refused with the
+ * 422 an unknown type gets. No password policy applies: a hash cannot be measured for strength.
+ */
+export function importedPasswordHash(body: Record<string, unknown>): string | undefined {
+  const { password, password_hash: hash, password_hash_type: type, password_salt_position: saltPosition } = body;
+  if (password != null && hash != null) {
+    throw new WorkOSApiError(
+      400,
+      'Provide either password or password_hash, not both.',
+      'password_and_password_hash_provided',
+    );
+  }
+  if (password != null && type != null) {
+    throw new WorkOSApiError(
+      400,
+      'Provide either password or password_hash_type, not both.',
+      'password_and_password_hash_type_provided',
+    );
+  }
+  if (saltPosition != null && hash == null) {
+    throw new WorkOSApiError(
+      400,
+      'password_salt_position requires password_hash.',
+      'password_salt_position_requires_password_hash',
+    );
+  }
+  if (hash == null && type == null) return undefined;
+
+  if (typeof hash !== 'string' || hash === '') {
+    throw validationError('Validation failed', [
+      { field: 'password_hash', code: 'password_hash must be a non-empty string' },
+    ]);
+  }
+  if (typeof type !== 'string' || !PASSWORD_HASH_TYPES.includes(type)) {
+    throw validationError('Validation failed', [
+      {
+        field: 'password_hash_type',
+        code: `password_hash_type must be one of the following values: ${PASSWORD_HASH_TYPES.join(', ')}`,
+      },
+    ]);
+  }
+  if (type !== 'bcrypt') {
+    throw validationError('Validation failed', [
+      { field: 'password_hash_type', code: `password_hash_type ${type} is not supported by the emulator; use bcrypt` },
+    ]);
+  }
+  if (saltPosition != null) {
+    throw validationError('Validation failed', [
+      { field: 'password_salt_position', code: 'password_salt_position is only supported with ssha256' },
+    ]);
+  }
+  if (!BCRYPT_HASH.test(hash)) {
+    throw new WorkOSApiError(400, 'The password hash is not a valid bcrypt hash.', 'invalid_password_hash');
+  }
+  if (Number(hash.split('$')[2]) > MAX_IMPORTED_BCRYPT_COST) {
+    throw new WorkOSApiError(
+      400,
+      `The emulator accepts bcrypt hashes with a cost of at most ${MAX_IMPORTED_BCRYPT_COST}.`,
+      'invalid_password_hash',
+    );
+  }
+  return hash;
 }
 
 export function expiresIn(minutes: number): string {
