@@ -87,7 +87,7 @@ export function createServer(plugin: ServicePlugin, options: ServerOptions = {})
     // bearer token, so it is public. The POST device-authorization endpoint still requires auth.
     '/user_management/authorize/device/verify',
     // The hosted password reset pages (served under --interactive). A browser holds no API key.
-    '/user_management/authorize/forgot_password',
+    '/user_management/authorize/reset-password',
     '/user_management/authorize/password_reset',
     '/user_management/authenticate',
     '/user_management/sessions/logout',

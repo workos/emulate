@@ -1,5 +1,6 @@
 import { type RouteContext, notFound, parseJsonBody, WorkOSApiError, type ApiErrorItem } from '../../core/index.js';
-import { getWorkOSStore } from '../store.js';
+import type { Context } from 'hono';
+import { getWorkOSStore, type WorkOSStore } from '../store.js';
 import {
   formatPasswordReset,
   formatUser,
@@ -12,10 +13,10 @@ import {
   revokeSessionsForUser,
 } from '../helpers.js';
 import { passwordPolicyErrors } from '../password-policy.js';
-import { STORE_KEYS, EVENTS } from '../constants.js';
+import { STORE_KEYS, STORE_KEY_PREFIXES, EVENTS } from '../constants.js';
 import type { EventBus } from '../event-bus.js';
 import type { WorkOSPasswordReset, WorkOSUser } from '../entities.js';
-import { renderForgotPasswordPage, renderMessagePage, renderResetPasswordPage } from '../login-page.js';
+import { renderRequestResetPage, renderMessagePage, renderResetPasswordPage } from '../login-page.js';
 
 /** Production's `PASSWORD_RESET_TOKEN_EXPIRATION_IN_MINUTES` (`userland-password-resetter.ts`). */
 export const PASSWORD_RESET_TOKEN_TTL_MINUTES = 15;
@@ -28,10 +29,10 @@ export const RESET_PASSWORD_PAGE_PATH = '/user_management/password_reset/confirm
  * API route public for any caller who sends a form body.
  */
 export const RESET_PASSWORD_FORM_PATH = '/user_management/authorize/password_reset';
-/** The page "Forgot password?" on the hosted password page leads to. */
-export const FORGOT_PASSWORD_PATH = '/user_management/authorize/forgot_password';
+/** The page "Reset password" on the hosted password page leads to, named as hosted AuthKit names it. */
+export const REQUEST_RESET_PATH = '/user_management/authorize/reset-password';
 
-/** The authorize parameters the forgot-password page carries, so the user can get back to the sign-in. */
+/** The authorize parameters the reset-password page carries, so the user can get back to the sign-in. */
 const SIGN_IN_FIELDS = [
   'redirect_uri',
   'state',
@@ -42,34 +43,72 @@ const SIGN_IN_FIELDS = [
   'connect_request',
 ] as const;
 
+/**
+ * The notices the sign-in page shows for a `message` query parameter, worded as hosted AuthKit
+ * words them so one browser test reads the same text from either. Only these keys are shown: the
+ * parameter arrives on the query string, so free text would put an attacker's words on the page.
+ */
+const SIGN_IN_MESSAGES = new Map([
+  ['reset_password_email_sent', 'You\u2019ll receive a password reset email if you have an account.'],
+  ['password_updated', 'Your password has been updated. You can now sign in.'],
+]);
+
+/** The notice for a sign-in page's `message` parameter, or undefined for anything else. */
+export function signInNotice(message: string | null): string | undefined {
+  return message ? SIGN_IN_MESSAGES.get(message) : undefined;
+}
+
+/** The title the reset-password page uses for a message it shows when there is no sign-in to return to. */
+const MESSAGE_TITLES = new Map([
+  ['reset_password_email_sent', 'Check your email'],
+  ['password_updated', 'Password updated'],
+]);
+
 export function passwordResetRoutes(ctx: RouteContext): void {
   const { app, store } = ctx;
   const ws = getWorkOSStore(store);
   const interactive = () => store.getData<boolean>(STORE_KEYS.interactiveAuth) === true;
 
+  /**
+   * Where a reset-password step ends: the sign-in it came from with `message` set, as hosted
+   * AuthKit redirects, or, with no sign-in to return to, the reset-password page showing the same
+   * notice on its own.
+   */
+  const finish = (c: Context, signIn: string | undefined, message: string) => {
+    if (signIn) return c.redirect(`${signIn}&message=${message}`, 302);
+    return c.redirect(`${REQUEST_RESET_PATH}?message=${message}`, 302);
+  };
+
   // The hosted reset page, served under --interactive like the login pages. Registered before
   // `/password_reset/:id`, which it falls through to otherwise, so the path answers as it did.
   app.get(RESET_PASSWORD_PAGE_PATH, (c, next) => {
     if (!interactive()) return next();
-    const token = new URL(c.req.url).searchParams.get('token') ?? '';
-    const pr = token ? ws.passwordResets.all().find((r) => r.password_reset_token === token) : undefined;
+    const resetToken = new URL(c.req.url).searchParams.get('token') ?? '';
+    const pr = resetToken ? findReset(ws, resetToken) : undefined;
     if (!pr || !ws.users.get(pr.user_id)) return c.html(INVALID_LINK_PAGE, 404);
     if (isExpired(pr.expires_at)) return c.html(EXPIRED_LINK_PAGE, 400);
-    return c.html(renderResetPasswordPage({ token, formAction: RESET_PASSWORD_FORM_PATH, email: pr.email }));
+    return c.html(
+      renderResetPasswordPage({ token: resetToken, formAction: RESET_PASSWORD_FORM_PATH, email: pr.email }),
+    );
   });
 
   app.post(RESET_PASSWORD_FORM_PATH, async (c) => {
     if (!interactive()) return c.notFound();
     const form = await c.req.parseBody();
-    const token = typeof form.token === 'string' ? form.token : '';
-    const newPassword = typeof form.new_password === 'string' ? form.new_password : '';
-    const email = ws.passwordResets.all().find((r) => r.password_reset_token === token)?.email;
+    const field = (name: string) => (typeof form[name] === 'string' ? (form[name] as string) : '');
+    const resetToken = field('token');
+    const chosen = field('new_password');
+    const pr = findReset(ws, resetToken);
     const page = (error: string) =>
-      renderResetPasswordPage({ token, formAction: RESET_PASSWORD_FORM_PATH, email, error });
+      renderResetPasswordPage({ token: resetToken, formAction: RESET_PASSWORD_FORM_PATH, email: pr?.email, error });
 
-    if (!newPassword) return c.html(page('Enter a new password.'), 400);
+    if (!chosen) return c.html(page('Enter a new password.'), 400);
+    // Checked before the token is spent, so a typo costs the user nothing but a retry.
+    if (chosen !== field('password_match')) return c.html(page('Passwords do not match.'), 400);
+    // Read before the confirm, which drops it along with the reset.
+    const signIn = pr ? store.getData<string>(`${STORE_KEY_PREFIXES.passwordResetSignIn}${pr.id}`) : undefined;
     try {
-      confirmPasswordReset(ctx, token, newPassword);
+      confirmPasswordReset(ctx, resetToken, chosen);
     } catch (error) {
       if (!(error instanceof WorkOSApiError)) throw error;
       const items = error.errors ?? [];
@@ -78,58 +117,54 @@ export function passwordResetRoutes(ctx: RouteContext): void {
       if (items.some((item) => item.code === 'password_reset_token_expired')) return c.html(EXPIRED_LINK_PAGE, 400);
       return c.html(page(items.map((item) => item.message).join(' ') || error.message), 400);
     }
-    return c.html(
-      renderMessagePage({
-        title: 'Password reset',
-        message: 'Your password has been changed. Sign in again with your new password.',
-      }),
-    );
+    return finish(c, signIn, 'password_updated');
   });
 
-  app.get(FORGOT_PASSWORD_PATH, (c) => {
+  app.get(REQUEST_RESET_PATH, (c) => {
     if (!interactive()) return c.notFound();
     const query = new URL(c.req.url).searchParams;
+    const message = query.get('message');
+    const notice = signInNotice(message);
+    if (message && notice) {
+      return c.html(
+        renderMessagePage({ title: MESSAGE_TITLES.get(message) ?? 'Reset your password', message: notice }),
+      );
+    }
     const fields = signInFields((name) => query.get(name));
     return c.html(
-      renderForgotPasswordPage({
+      renderRequestResetPage({
         emailHint: query.get('login_hint') ?? undefined,
-        formAction: FORGOT_PASSWORD_PATH,
+        formAction: REQUEST_RESET_PATH,
         hiddenFields: fields,
         backHref: signInHref(fields, query.get('login_hint')),
       }),
     );
   });
 
-  app.post(FORGOT_PASSWORD_PATH, async (c) => {
+  app.post(REQUEST_RESET_PATH, async (c) => {
     if (!interactive()) return c.notFound();
     const form = await c.req.parseBody();
     const fields = signInFields((name) => (typeof form[name] === 'string' ? (form[name] as string) : null));
     const email = typeof form.email === 'string' ? form.email.trim() : '';
     if (!email) {
       return c.html(
-        renderForgotPasswordPage({
-          formAction: FORGOT_PASSWORD_PATH,
-          hiddenFields: fields,
-          backHref: signInHref(fields),
-        }),
+        renderRequestResetPage({ formAction: REQUEST_RESET_PATH, hiddenFields: fields, backHref: signInHref(fields) }),
         400,
       );
     }
 
     // The same reset the API creates, so `password_reset.created` reaches webhooks as it would
-    // for POST /user_management/password_reset. The page reads the same for an unknown address,
-    // as hosted AuthKit's does, so it does not tell a visitor which addresses have accounts.
+    // for POST /user_management/password_reset. The redirect is the same for an unknown address,
+    // as hosted AuthKit's is, so it does not tell a visitor which addresses have accounts.
+    const signIn = signInHref(fields, email);
     const user = findUserByEmail(ws, email);
-    if (user) createPasswordReset(ctx, user);
-
-    const back = signInHref(fields, email);
-    return c.html(
-      renderMessagePage({
-        title: 'Check your email',
-        message: `If an account exists for ${email}, we sent a link to reset its password.`,
-        link: back ? { href: back, label: 'Back to sign in' } : undefined,
-      }),
-    );
+    if (user) {
+      const pr = createPasswordReset(ctx, user);
+      // The reset link carries only the token, so the sign-in to return to after the reset is
+      // kept beside it, for as long as the reset lives.
+      if (signIn) store.setData(`${STORE_KEY_PREFIXES.passwordResetSignIn}${pr.id}`, signIn);
+    }
+    return finish(c, signIn, 'reset_password_email_sent');
   });
 
   app.get('/user_management/password_reset/:id', (c) => {
@@ -170,6 +205,10 @@ export function passwordResetRoutes(ctx: RouteContext): void {
   });
 }
 
+function findReset(ws: WorkOSStore, resetToken: string): WorkOSPasswordReset | undefined {
+  return resetToken ? ws.passwordResets.all().find((r) => r.password_reset_token === resetToken) : undefined;
+}
+
 function signInFields(read: (name: string) => string | null): Record<string, string> {
   const fields: Record<string, string> = {};
   for (const name of SIGN_IN_FIELDS) {
@@ -180,7 +219,7 @@ function signInFields(read: (name: string) => string | null): Record<string, str
 }
 
 /**
- * The email page of the sign-in the forgot-password page came from, or undefined when it came
+ * The email page of the sign-in the reset-password page came from, or undefined when it came
  * from nowhere: without a `redirect_uri` (or the OAuth request standing in for one) the authorize
  * endpoint has nothing to finish.
  */
@@ -203,7 +242,7 @@ const EXPIRED_LINK_PAGE = renderMessagePage({
 
 /**
  * Issue a password reset for `user`. `POST /user_management/password_reset` and the hosted
- * "Forgot password?" page both come here, so the record, its link and the
+ * "Reset password" page both come here, so the record, its link and the
  * `password_reset.created` event (emitted by the collection's insert hook) are the same for both.
  */
 export function createPasswordReset(ctx: RouteContext, user: WorkOSUser): WorkOSPasswordReset {
@@ -274,6 +313,8 @@ export function confirmPasswordReset(ctx: RouteContext, token: string, newPasswo
   ws.passwordResets.delete(pr.id);
   // The reset is how an account is taken back from whoever else is signed in to it.
   revokeSessionsForUser(ws, user.id);
+  // The sign-in a hosted reset returns to, if it started from one; spent with the reset.
+  store.deleteData(`${STORE_KEY_PREFIXES.passwordResetSignIn}${pr.id}`);
 
   // Manual emit: the spec event fires on confirmation, not on a collection insert
   const eventBus = store.getData<EventBus>(STORE_KEYS.eventBus);

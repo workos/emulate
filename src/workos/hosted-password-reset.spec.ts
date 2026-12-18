@@ -1,6 +1,7 @@
 /**
  * The hosted password reset pages served under --interactive: the page a `password_reset_url`
- * opens, and the "Forgot password?" page the password step links to.
+ * opens, and the "Reset password" page the password step links to. Labels, field names, messages
+ * and redirects follow hosted AuthKit, so one browser test can drive either.
  */
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
 import { createEmulator, type Emulator } from '../index.js';
@@ -9,6 +10,25 @@ import { getWorkOSStore } from './store.js';
 const NEW_PASSWORD = 'correct horse battery staple';
 const OLD_PASSWORD = 'old-secret';
 const REDIRECT_URI = 'http://localhost:3000/callback';
+const EMAIL_SENT = 'You\u2019ll receive a password reset email if you have an account.';
+const PASSWORD_UPDATED = 'Your password has been updated. You can now sign in.';
+
+/** Undo the HTML escaping the pages apply to attribute values. */
+const unescape = (value: string) =>
+  value
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+
+/** The hidden fields of a rendered form, as a browser would submit them. */
+const hiddenFields = (html: string): Record<string, string> =>
+  Object.fromEntries(
+    [...html.matchAll(/<input type="hidden" name="([^"]*)" value="([^"]*)">/g)].map((m) => [
+      unescape(m[1]),
+      unescape(m[2]),
+    ]),
+  );
 
 describe('Hosted password reset pages', () => {
   let emulator: Emulator;
@@ -20,10 +40,12 @@ describe('Hosted password reset pages', () => {
       seed: {
         users: [
           { email: 'reset-form@example.com', password: OLD_PASSWORD, email_verified: true },
+          { email: 'reset-mismatch@example.com', password: OLD_PASSWORD, email_verified: true },
           { email: 'reset-policy@example.com', password: OLD_PASSWORD, email_verified: true },
           { email: 'reset-expired@example.com', password: OLD_PASSWORD, email_verified: true },
           { email: 'reset-api@example.com', password: OLD_PASSWORD, email_verified: true },
           { email: 'forgot@example.com', password: OLD_PASSWORD, email_verified: true },
+          { email: 'journey@example.com', password: OLD_PASSWORD, email_verified: true },
         ],
       },
     });
@@ -45,12 +67,18 @@ describe('Hosted password reset pages', () => {
       body: JSON.stringify(body),
     });
   const form = (path: string, fields: Record<string, string>) =>
-    fetch(`${emulator.url}${path}`, {
+    fetch(new URL(path, emulator.url), {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams(fields),
       redirect: 'manual',
     });
+  const get = (path: string) => fetch(new URL(path, emulator.url), { redirect: 'manual' });
+  /** The URL a 302 points at, resolved against the emulator. */
+  const location = (res: Response) => {
+    expect(res.status).toBe(302);
+    return new URL(res.headers.get('location') ?? '', emulator.url);
+  };
   const requestReset = async (email: string): Promise<{ password_reset_token: string; password_reset_url: string }> => {
     const res = await api('/user_management/password_reset', { email });
     expect(res.status).toBe(201);
@@ -59,37 +87,42 @@ describe('Hosted password reset pages', () => {
   /** Sign in on the hosted pages with a password: 302 to the callback on success, 401 on a wrong one. */
   const signIn = (email: string, password: string) =>
     form('/user_management/authorize', { email, password, redirect_uri: REDIRECT_URI, state: 's' });
+  /** Submit the reset page as a browser would: its hidden token plus the two password fields. */
+  const submitReset = (resetToken: string, chosen: string, match = chosen) =>
+    form('/user_management/authorize/password_reset', {
+      token: resetToken,
+      new_password: chosen,
+      password_match: match,
+    });
 
   describe('the reset page', () => {
-    it('renders a new-password form for the link a password reset carries, without an API key', async () => {
+    it('renders the new password twice and a Continue button, without an API key', async () => {
       const reset = await requestReset('reset-form@example.com');
       const res = await fetch(reset.password_reset_url);
       expect(res.status).toBe(200);
       expect(res.headers.get('content-type')).toContain('text/html');
       const html = await res.text();
-      expect(html).toContain('Reset your password');
+      expect(html).toContain('<h1>Reset your password</h1>');
       expect(html).toContain('reset-form@example.com');
       expect(html).toContain('name="new_password"');
-      expect(html).toContain(`name="token" value="${reset.password_reset_token}"`);
+      expect(html).toContain('name="password_match"');
+      expect(html).toContain('<button type="submit">Continue</button>');
+      expect(hiddenFields(html)).toEqual({ token: reset.password_reset_token });
       expect(html).toContain('action="/user_management/authorize/password_reset"');
     });
 
-    it('sets the password and emits password_reset.succeeded', async () => {
+    it('sets the password, emits password_reset.succeeded and, with no sign-in to return to, shows the notice on its own', async () => {
       const reset = await requestReset('reset-form@example.com');
       const before = eventsNamed('password_reset.succeeded').length;
 
-      const res = await form('/user_management/authorize/password_reset', {
-        token: reset.password_reset_token,
-        new_password: NEW_PASSWORD,
-      });
-      expect(res.status).toBe(200);
-      expect(await res.text()).toContain('Your password has been changed');
+      const target = location(await submitReset(reset.password_reset_token, NEW_PASSWORD));
+      expect(target.pathname).toBe('/user_management/authorize/reset-password');
+      expect(target.searchParams.get('message')).toBe('password_updated');
+      expect(await (await get(target.href)).text()).toContain(PASSWORD_UPDATED);
 
       expect(eventsNamed('password_reset.succeeded').length).toBe(before + 1);
       expect((await signIn('reset-form@example.com', OLD_PASSWORD)).status).toBe(401);
-      const ok = await signIn('reset-form@example.com', NEW_PASSWORD);
-      expect(ok.status).toBe(302);
-      expect(ok.headers.get('location')).toContain('code=');
+      expect(location(await signIn('reset-form@example.com', NEW_PASSWORD)).searchParams.get('code')).toBeTruthy();
 
       // Spent: the same link does not work twice.
       const again = await fetch(reset.password_reset_url);
@@ -97,12 +130,21 @@ describe('Hosted password reset pages', () => {
       expect(await again.text()).toContain('not valid');
     });
 
+    it('refuses passwords that do not match, without spending the link', async () => {
+      const reset = await requestReset('reset-mismatch@example.com');
+      const res = await submitReset(reset.password_reset_token, NEW_PASSWORD, `${NEW_PASSWORD}!`);
+      expect(res.status).toBe(400);
+      const html = await res.text();
+      expect(html).toContain('role="alert"');
+      expect(html).toContain('Passwords do not match.');
+      expect(html).toContain('name="password_match"');
+      expect((await fetch(reset.password_reset_url)).status).toBe(200);
+      expect((await signIn('reset-mismatch@example.com', OLD_PASSWORD)).status).toBe(302);
+    });
+
     it('re-renders the form with the policy failure and keeps the old password', async () => {
       const reset = await requestReset('reset-policy@example.com');
-      const res = await form('/user_management/authorize/password_reset', {
-        token: reset.password_reset_token,
-        new_password: 'password123',
-      });
+      const res = await submitReset(reset.password_reset_token, 'password123');
       expect(res.status).toBe(400);
       const html = await res.text();
       expect(html).toContain('role="alert"');
@@ -111,14 +153,11 @@ describe('Hosted password reset pages', () => {
     });
 
     it('says an unknown token is not valid, on the page and on submit', async () => {
-      const page = await fetch(`${emulator.url}/user_management/password_reset/confirm?token=nope`);
+      const page = await get('/user_management/password_reset/confirm?token=nope');
       expect(page.status).toBe(404);
       expect(await page.text()).not.toContain('name="new_password"');
 
-      const submit = await form('/user_management/authorize/password_reset', {
-        token: 'nope',
-        new_password: NEW_PASSWORD,
-      });
+      const submit = await submitReset('nope', NEW_PASSWORD);
       expect(submit.status).toBe(404);
       expect(await submit.text()).toContain('not valid');
     });
@@ -134,10 +173,7 @@ describe('Hosted password reset pages', () => {
       expect(page.status).toBe(400);
       expect(await page.text()).toContain('expired');
 
-      const submit = await form('/user_management/authorize/password_reset', {
-        token: reset.password_reset_token,
-        new_password: NEW_PASSWORD,
-      });
+      const submit = await submitReset(reset.password_reset_token, NEW_PASSWORD);
       expect(submit.status).toBe(400);
       expect(await submit.text()).toContain('expired');
       expect((await signIn('reset-expired@example.com', OLD_PASSWORD)).status).toBe(302);
@@ -145,65 +181,67 @@ describe('Hosted password reset pages', () => {
 
     it('leaves the JSON confirm endpoint as it was: it still needs an API key and answers JSON', async () => {
       const reset = await requestReset('reset-api@example.com');
+      const body = { token: reset.password_reset_token, new_password: NEW_PASSWORD };
       const anonymous = await fetch(`${emulator.url}/user_management/password_reset/confirm`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: reset.password_reset_token, new_password: NEW_PASSWORD }),
+        body: JSON.stringify(body),
       });
       expect(anonymous.status).toBe(401);
       // A form body does not make it public either.
-      const anonymousForm = await form('/user_management/password_reset/confirm', {
-        token: reset.password_reset_token,
-        new_password: NEW_PASSWORD,
-      });
-      expect(anonymousForm.status).toBe(401);
+      expect((await form('/user_management/password_reset/confirm', body)).status).toBe(401);
 
-      const res = await api('/user_management/password_reset/confirm', {
-        token: reset.password_reset_token,
-        new_password: NEW_PASSWORD,
-      });
+      const res = await api('/user_management/password_reset/confirm', body);
       expect(res.status).toBe(200);
       expect(res.headers.get('content-type')).toContain('application/json');
       expect(((await res.json()) as { user: { email: string } }).user.email).toBe('reset-api@example.com');
     });
   });
 
-  describe('Forgot password?', () => {
-    it('is linked from the password step, with the address and the authorize parameters', async () => {
-      const res = await form('/user_management/authorize', {
-        email: 'forgot@example.com',
-        redirect_uri: REDIRECT_URI,
-        state: 's1',
-      });
-      const html = await res.text();
-      const href = html.match(/href="(\/user_management\/authorize\/forgot_password\?[^"]*)"/)?.[1];
+  describe('Reset password', () => {
+    const passwordStep = async (email: string) => {
+      const res = await form('/user_management/authorize', { email, redirect_uri: REDIRECT_URI, state: 's1' });
+      expect(res.status).toBe(200);
+      return res.text();
+    };
+    const resetLink = (html: string) => {
+      const href = html.match(/<a class="switch" href="([^"]*)">Reset password<\/a>/)?.[1];
       expect(href).toBeDefined();
-      const params = new URLSearchParams(href!.split('?')[1].replace(/&amp;/g, '&'));
-      expect(params.get('login_hint')).toBe('forgot@example.com');
-      expect(params.get('redirect_uri')).toBe(REDIRECT_URI);
-      expect(params.get('state')).toBe('s1');
+      return unescape(href!);
+    };
 
-      const page = await fetch(`${emulator.url}${href!.replace(/&amp;/g, '&')}`);
+    it('is a "Reset password" link on the password step, to a page with the email filled in', async () => {
+      const href = resetLink(await passwordStep('forgot@example.com'));
+      const target = new URL(href, emulator.url);
+      expect(target.pathname).toBe('/user_management/authorize/reset-password');
+      expect(target.searchParams.get('login_hint')).toBe('forgot@example.com');
+      expect(target.searchParams.get('redirect_uri')).toBe(REDIRECT_URI);
+
+      const page = await get(href);
       expect(page.status).toBe(200);
-      const pageHtml = await page.text();
-      expect(pageHtml).toContain('value="forgot@example.com"');
-      expect(pageHtml).toContain('name="state" value="s1"');
-      expect(pageHtml).toContain('Back to sign in');
+      const html = await page.text();
+      expect(html).toContain('<h1>Reset your password</h1>');
+      expect(html).toContain('name="email" value="forgot@example.com"');
+      expect(html).toContain('<button type="submit">Send reset instructions</button>');
+      expect(hiddenFields(html)).toEqual({ redirect_uri: REDIRECT_URI, state: 's1' });
     });
 
-    it('creates a reset as the API does, emitting password_reset.created', async () => {
+    it('creates a reset as the API does and redirects to the sign-in with message=reset_password_email_sent', async () => {
       const before = eventsNamed('password_reset.created').length;
       const resets = ws().passwordResets.all().length;
 
-      const res = await form('/user_management/authorize/forgot_password', {
-        email: 'forgot@example.com',
-        redirect_uri: REDIRECT_URI,
-        state: 's1',
-      });
-      expect(res.status).toBe(200);
-      const html = await res.text();
-      expect(html).toContain('Check your email');
-      expect(html).toMatch(/href="\/user_management\/authorize\?[^"]*login_hint=forgot%40example.com/);
+      const target = location(
+        await form('/user_management/authorize/reset-password', {
+          email: 'forgot@example.com',
+          redirect_uri: REDIRECT_URI,
+          state: 's1',
+        }),
+      );
+      expect(target.pathname).toBe('/user_management/authorize');
+      expect(target.searchParams.get('message')).toBe('reset_password_email_sent');
+      expect(target.searchParams.get('login_hint')).toBe('forgot@example.com');
+      expect(target.searchParams.get('state')).toBe('s1');
+      expect(await (await get(target.href)).text()).toContain(EMAIL_SENT);
 
       expect(ws().passwordResets.all().length).toBe(resets + 1);
       const created = eventsNamed('password_reset.created');
@@ -213,20 +251,78 @@ describe('Hosted password reset pages', () => {
       expect(data.password_reset_url).toStartWith(`${emulator.url}/user_management/password_reset/confirm?token=`);
     });
 
-    it('answers an unknown address with the same page, creating nothing', async () => {
-      const known = await (
-        await form('/user_management/authorize/forgot_password', { email: 'forgot@example.com' })
-      ).text();
+    it('redirects the same way for an unknown address, creating nothing', async () => {
       const before = eventsNamed('password_reset.created').length;
       const resets = ws().passwordResets.all().length;
 
-      const res = await form('/user_management/authorize/forgot_password', { email: 'nobody@example.com' });
-      expect(res.status).toBe(200);
-      const unknown = await res.text();
-      expect(unknown.replaceAll('nobody@example.com', 'X')).toBe(known.replaceAll('forgot@example.com', 'X'));
+      const target = location(
+        await form('/user_management/authorize/reset-password', {
+          email: 'nobody@example.com',
+          redirect_uri: REDIRECT_URI,
+          state: 's1',
+        }),
+      );
+      expect(target.pathname).toBe('/user_management/authorize');
+      expect(target.searchParams.get('message')).toBe('reset_password_email_sent');
+      expect(await (await get(target.href)).text()).toContain(EMAIL_SENT);
 
       expect(ws().passwordResets.all().length).toBe(resets);
       expect(eventsNamed('password_reset.created').length).toBe(before);
+    });
+
+    it('shows a notice only for the messages it knows', async () => {
+      for (const message of ['hello', 'constructor', '__proto__']) {
+        const res = await get(`/user_management/authorize?redirect_uri=${REDIRECT_URI}&message=${message}`);
+        expect(res.status).toBe(200);
+        expect(await res.text()).not.toContain('class="notice"');
+      }
+    });
+
+    it('walks the AuthKit-shaped flow end to end through the HTML', async () => {
+      // Password step -> "Reset password"
+      const step = await passwordStep('journey@example.com');
+      const requestPage = await (await get(resetLink(step))).text();
+      expect(requestPage).toContain('<h1>Reset your password</h1>');
+      expect(requestPage).toContain('name="email" value="journey@example.com"');
+      expect(requestPage).toContain('Send reset instructions');
+
+      // "Send reset instructions" -> the sign-in page with the notice
+      const sent = location(
+        await form('/user_management/authorize/reset-password', {
+          ...hiddenFields(requestPage),
+          email: 'journey@example.com',
+        }),
+      );
+      expect(sent.pathname).toBe('/user_management/authorize');
+      expect(sent.searchParams.get('message')).toBe('reset_password_email_sent');
+      expect(await (await get(sent.href)).text()).toContain(EMAIL_SENT);
+
+      // The link from the password_reset.created webhook
+      const created = eventsNamed('password_reset.created').at(-1)!.data as {
+        email: string;
+        password_reset_url: string;
+      };
+      expect(created.email).toBe('journey@example.com');
+      const resetPage = await (await fetch(created.password_reset_url)).text();
+      expect(resetPage).toContain('<h1>Reset your password</h1>');
+
+      // New password twice -> Continue -> back to the sign-in it started from
+      const updated = location(
+        await form('/user_management/authorize/password_reset', {
+          ...hiddenFields(resetPage),
+          new_password: NEW_PASSWORD,
+          password_match: NEW_PASSWORD,
+        }),
+      );
+      expect(updated.pathname).toBe('/user_management/authorize');
+      expect(updated.searchParams.get('message')).toBe('password_updated');
+      expect(updated.searchParams.get('state')).toBe('s1');
+      expect(updated.searchParams.get('login_hint')).toBe('journey@example.com');
+      expect(await (await get(updated.href)).text()).toContain(PASSWORD_UPDATED);
+
+      // Sign in with the new password
+      expect((await signIn('journey@example.com', OLD_PASSWORD)).status).toBe(401);
+      expect(location(await signIn('journey@example.com', NEW_PASSWORD)).searchParams.get('code')).toBeTruthy();
     });
   });
 });
@@ -242,7 +338,7 @@ describe('Hosted password reset pages outside interactive mode', () => {
     await emulator.close();
   });
 
-  it('serves no reset page and no forgot-password page', async () => {
+  it('serves no reset page and no reset-password page', async () => {
     const reset = await fetch(`${emulator.url}/user_management/password_reset`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${emulator.apiKey}` },
@@ -254,13 +350,12 @@ describe('Hosted password reset pages outside interactive mode', () => {
     expect(page.status).toBe(404);
     expect(page.headers.get('content-type')).toContain('application/json');
 
-    const forgot = await fetch(`${emulator.url}/user_management/authorize/forgot_password`);
-    expect(forgot.status).toBe(404);
-    const forgotPost = await fetch(`${emulator.url}/user_management/authorize/forgot_password`, {
+    expect((await fetch(`${emulator.url}/user_management/authorize/reset-password`)).status).toBe(404);
+    const post = await fetch(`${emulator.url}/user_management/authorize/reset-password`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ email: 'plain@example.com' }),
     });
-    expect(forgotPost.status).toBe(404);
+    expect(post.status).toBe(404);
   });
 });

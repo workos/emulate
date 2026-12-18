@@ -119,6 +119,7 @@ GET /sso/jwks/{clientId} 200 response /keys/[] required: x5t#S256
 GET /sso/logout 400 status undocumented
 GET /user_management/authkit_oauth_resources 422 status undocumented
 GET /user_management/authorize 200 query connect_request undocumented
+GET /user_management/authorize 200 query message undocumented
 GET /user_management/authorize 400 status undocumented
 GET /user_management/organization_memberships/{omId}/groups 422 status undocumented
 GET /user_management/password_reset/{id} 200 query token undocumented

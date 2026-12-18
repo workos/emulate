@@ -57,7 +57,7 @@ import type {
   WorkOSUser,
 } from '../entities.js';
 import { DEFAULT_ACCESS_TOKEN_TTL_SECONDS, STORE_KEYS, STORE_KEY_PREFIXES } from '../constants.js';
-import { FORGOT_PASSWORD_PATH } from './password-reset.js';
+import { REQUEST_RESET_PATH, signInNotice } from './password-reset.js';
 import {
   consumeConnectAuthorizeRequest,
   getConnectAuthorizeRequest,
@@ -578,8 +578,8 @@ export function authRoutes(ctx: RouteContext): void {
       // "a different account" means a different email.
       const backHref = `/user_management/authorize?${new URLSearchParams(fields).toString()}`;
       // The same authorize parameters plus the address as a `login_hint`, as the authorize
-      // endpoint takes it, so the forgot-password page can pre-fill it and lead back here.
-      const forgotHref = `${FORGOT_PASSWORD_PATH}?${new URLSearchParams({ ...fields, login_hint: user.email }).toString()}`;
+      // endpoint takes it, so the reset-password page can pre-fill it and lead back here.
+      const resetHref = `${REQUEST_RESET_PATH}?${new URLSearchParams({ ...fields, login_hint: user.email }).toString()}`;
       /**
        * The failure the matching API grant records, so a webhook consumer sees a browser login
        * fail the way an API one does. The page is then re-rendered rather than the callback
@@ -609,7 +609,7 @@ export function authRoutes(ctx: RouteContext): void {
             formAction: '/user_management/authorize',
             hiddenFields: { ...fields, email: user.email },
             backHref,
-            forgotHref,
+            resetHref,
             error,
           });
 
@@ -879,6 +879,8 @@ export function authRoutes(ctx: RouteContext): void {
           emailHint: loginHint ?? undefined,
           formAction: '/user_management/authorize',
           hiddenFields,
+          // The notice the reset-password pages send the user back here with. Only known keys.
+          notice: signInNotice(url.searchParams.get('message')),
           // Every user the emulator holds, seeded or created through the API since; the page
           // sorts them. Behind --interactive, and the same list is already readable from
           // GET /user_management/users, so this discloses nothing it did not already hand out.
