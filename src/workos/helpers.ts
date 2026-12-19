@@ -406,8 +406,10 @@ export function formatPasswordReset(pr: WorkOSPasswordReset): Record<string, unk
   return formatEntity(pr, { exclude: PASSWORD_RESET_EXCLUDE });
 }
 
+const MAGIC_AUTH_EXCLUDE = new Set([...ONE_TIME_CODE_EXCLUDE, 'invitation_token']);
+
 export function formatMagicAuth(ma: WorkOSMagicAuth): Record<string, unknown> {
-  return formatEntity(ma, { exclude: ONE_TIME_CODE_EXCLUDE });
+  return formatEntity(ma, { exclude: MAGIC_AUTH_EXCLUDE });
 }
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -836,8 +838,15 @@ export function issueEmailVerificationCode(
   });
 }
 
-/** The Magic Auth counterpart of `issueEmailVerificationCode`, delivered on magic_auth.created. */
-export function issueMagicAuthCode(ws: WorkOSStore, user: { id: string; email: string }): WorkOSMagicAuth {
+/**
+ * The Magic Auth counterpart of `issueEmailVerificationCode`, delivered on magic_auth.created.
+ * The invitation, if any, rides on the code and is accepted only when the code is redeemed.
+ */
+export function issueMagicAuthCode(
+  ws: WorkOSStore,
+  user: { id: string; email: string },
+  invitationToken: string | null = null,
+): WorkOSMagicAuth {
   ws.magicAuths.deleteBy('user_id', user.id);
   return ws.magicAuths.insert({
     object: 'magic_auth',
@@ -845,6 +854,7 @@ export function issueMagicAuthCode(ws: WorkOSStore, user: { id: string; email: s
     email: user.email,
     code: generateCode(),
     expires_at: expiresIn(10),
+    invitation_token: invitationToken,
     attempts: 0,
     verified_at: null,
   });
@@ -1074,6 +1084,12 @@ export function invitationState(inv: WorkOSInvitation): InvitationState {
   if (inv.accepted_at !== null) return 'accepted';
   if (isExpired(inv.expires_at)) return 'expired';
   return 'pending';
+}
+
+/** The invitation `token` names while it can still be accepted; null when unknown, expired, revoked or accepted. */
+export function findPendingInvitation(ws: WorkOSStore, token: string): WorkOSInvitation | null {
+  const inv = ws.invitations.findOneBy('token', token);
+  return inv && invitationState(inv) === 'pending' ? inv : null;
 }
 
 export function formatInvitation(inv: WorkOSInvitation): Record<string, unknown> {

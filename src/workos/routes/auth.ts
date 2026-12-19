@@ -20,7 +20,7 @@ import {
   formatDeviceAuthorization,
   verifyPassword,
   isExpired,
-  invitationState,
+  findPendingInvitation,
   expiresIn,
   assertAllowedRedirectUri,
   resolveResponseAuthMethod,
@@ -1073,8 +1073,8 @@ export function authRoutes(ctx: RouteContext): void {
 
     /** Resolve an invitation token, rejecting one that is unknown, expired or already used. */
     const resolveInvitation = (token: string): WorkOSInvitation => {
-      const inv = ws.invitations.findOneBy('token', token);
-      if (!inv || invitationState(inv) !== 'pending') {
+      const inv = findPendingInvitation(ws, token);
+      if (!inv) {
         throw new WorkOSApiError(
           400,
           'The invitation is invalid, expired, or has already been accepted',
@@ -1492,6 +1492,11 @@ export function authRoutes(ctx: RouteContext): void {
             oneTimeCodeError(outcome, magicAuth.email),
           );
         }
+        // The token the code was requested with applies when the request names none. It is
+        // revalidated before the code is spent, so an invitation revoked since the code was
+        // created fails the request and leaves the code redeemable.
+        if (!invitation && magicAuth.invitation_token) invitation = resolveInvitation(magicAuth.invitation_token);
+
         // Redeemed rather than deleted: a second use of the code is `one_time_code_previously_used`.
         redeemOneTimeCode(ws.magicAuths, magicAuth);
 
