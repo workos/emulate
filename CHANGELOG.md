@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.1](https://github.com/workos/emulate/compare/v0.23.0...v0.23.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **connections:** respect the state filter on GET /connections ([#235](https://github.com/workos/emulate/issues/235)) ([1c52f09](https://github.com/workos/emulate/commit/1c52f09870ae9b9070b8de65351abb60ea8eee59))
+
 ## [0.23.0](https://github.com/workos/emulate/compare/v0.22.0...v0.23.0) (2026-12-14)
 
 
