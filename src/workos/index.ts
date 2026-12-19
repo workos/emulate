@@ -572,6 +572,13 @@ export interface WorkOSSeedConfig {
    */
   sessionSettings?: WorkOSSeedSessionSettings;
   /**
+   * The environment's "Multiple roles" setting, on by default. Off, a membership holds one role:
+   * `role_slugs` with several slugs is `422 multiple_roles_not_enabled`, and assigning a role on
+   * the organization's root replaces the membership's role. A seeded membership with several
+   * distinct roles is a config error while it is off.
+   */
+  multipleRoles?: boolean;
+  /**
    * Feature flags and their targets. Production has no create-flag endpoint — flags are
    * made in the dashboard — so seeding is the only way to get one into the emulator.
    */
@@ -1241,6 +1248,8 @@ export function seedFromConfig(store: Store, _baseUrl: string, config: WorkOSSee
       updated_at: now,
     } satisfies WorkOSJwtTemplate);
   }
+
+  if (config.multipleRoles !== undefined) store.setData(STORE_KEYS.multipleRoles, config.multipleRoles);
 
   if (config.sessionSettings?.access_token_ttl_seconds !== undefined) {
     store.setData(STORE_KEYS.sessionSettings, {

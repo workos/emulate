@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach } from 'bun:test';
 import { createServer, type ApiKeyMap, type Store } from '../../core/index.js';
-import { workosPlugin } from '../index.js';
+import { seedFromConfig, workosPlugin } from '../index.js';
 import { getWorkOSStore } from '../store.js';
 
 const apiKeys: ApiKeyMap = { sk_test_check: { environment: 'test' } };
@@ -1235,5 +1235,345 @@ describe('Authorization check + role assignment routes', () => {
     // Production requires the permission: the route answers "who holds this on the resource?"
     const unfiltered = await req(`/authorization/resources/${resource.id}/organization_memberships`);
     expect(unfiltered.status).toBe(422);
+  });
+
+  describe('role assignments on the organization root', () => {
+    let path: string;
+    let membershipId: string;
+    let orgId: string;
+    let rootId: string;
+
+    const roleOf = async (id: string) => await json(await req(`/user_management/organization_memberships/${id}`));
+    const heldRoles = async () => (await roleOf(membershipId)).roles;
+    const listed = async () => (await json(await req(path))).data as any[];
+    const rootAssignment = { role_slug: 'admin-role', resource_type_slug: 'organization' };
+    const authorized = async (permission: string) =>
+      (
+        await json(
+          await req(`/authorization/organization_memberships/${membershipId}/check`, {
+            method: 'POST',
+            body: JSON.stringify({ permission_slug: permission, resource_id: rootId }),
+          }),
+        )
+      ).authorized;
+    const post = (body: unknown) => req(path, { method: 'POST', body: JSON.stringify(body) });
+    const patch = (body: unknown) => req(path, { method: 'PATCH', body: JSON.stringify(body) });
+    const updatedEvents = async () =>
+      (await json(await req(`/events?events=organization_membership.updated&organization_id=${orgId}`))).data.length;
+
+    async function start(multipleRoles?: boolean) {
+      if (multipleRoles !== undefined) seedFromConfig(store, 'http://localhost:0', { multipleRoles });
+      const { membership, org } = await setup();
+      await req('/authorization/roles', { method: 'POST', body: JSON.stringify({ slug: 'viewer', name: 'Viewer' }) });
+      membershipId = membership.id;
+      orgId = org.id;
+      path = `/authorization/organization_memberships/${membership.id}/role_assignments`;
+      rootId = (await json(await req(`/authorization/resources?organization_id=${org.id}`))).data.find(
+        (resource: any) => resource.resource_type_slug === 'organization',
+      ).id;
+      return org;
+    }
+
+    describe('with multiple roles enabled', () => {
+      beforeEach(() => start());
+
+      it('adds the role to the membership on POST and answers the assignment the list shows', async () => {
+        const res = await post({ ...rootAssignment, resource_external_id: orgId });
+        const created = await json(res);
+        const assignments = await listed();
+
+        expect([res.status, await heldRoles()]).toEqual([201, [{ slug: 'editor' }, { slug: 'admin-role' }]]);
+        expect(created.role.slug).toBe('admin-role');
+        expect(created.resource.id).toBe(rootId);
+        expect(assignments.find((a) => a.role.slug === 'admin-role').id).toBe(created.id);
+        expect(assignments.map((a) => a.role.slug).sort()).toEqual(['admin-role', 'editor']);
+        expect([await authorized('admin:manage'), await authorized('posts:read')]).toEqual([true, true]);
+      });
+
+      it('addresses the root by resource_id as well', async () => {
+        const res = await post({ role_slug: 'admin-role', resource_id: rootId });
+        expect([res.status, await heldRoles()]).toEqual([201, [{ slug: 'editor' }, { slug: 'admin-role' }]]);
+      });
+
+      it('answers a repeated POST with the same assignment and no second update event', async () => {
+        const before = await updatedEvents();
+        const first = await json(await post({ ...rootAssignment, resource_external_id: orgId }));
+        const eventsAfterFirst = await updatedEvents();
+        const again = await post({ ...rootAssignment, resource_external_id: orgId });
+
+        expect([again.status, (await json(again)).id, await heldRoles(), await updatedEvents()]).toEqual([
+          201,
+          first.id,
+          [{ slug: 'editor' }, { slug: 'admin-role' }],
+          eventsAfterFirst,
+        ]);
+        expect(eventsAfterFirst - before).toBe(1);
+      });
+
+      it.each(['POST', 'PATCH'])(
+        'keeps both roles when two %s requests add one each at the same time',
+        async (method) => {
+          const add = (slug: string) => {
+            const entry = { role_slug: slug, resource_id: rootId };
+            return method === 'POST' ? post(entry) : patch({ add: [entry] });
+          };
+          await Promise.all([add('admin-role'), add('viewer')]);
+
+          expect((await heldRoles()).map((role: any) => role.slug).sort()).toEqual(['admin-role', 'editor', 'viewer']);
+        },
+      );
+
+      it('refuses a role_id that an organization role shadows, without changing the membership', async () => {
+        const shadowed = getWorkOSStore(store).roles.findOneBy('slug', 'admin-role')!;
+        getWorkOSStore(store).roles.insert({
+          object: 'role',
+          slug: 'admin-role',
+          name: 'Org Admin',
+          description: null,
+          type: 'OrganizationRole',
+          organization_id: orgId,
+          is_default_role: false,
+          priority: 0,
+          resource_type_slug: 'organization',
+        });
+
+        const res = await post({ role_id: shadowed.id, resource_id: rootId });
+
+        expect([res.status, (await json(res)).code, await heldRoles()]).toEqual([
+          404,
+          'entity_not_found',
+          [{ slug: 'editor' }],
+        ]);
+      });
+
+      it('leaves the membership roles alone for a role assigned on a sub-resource', async () => {
+        await req('/authorization/resources', {
+          method: 'POST',
+          body: JSON.stringify({
+            resource_type_slug: 'doc',
+            external_id: 'doc-1',
+            organization_id: orgId,
+            name: 'doc-1',
+          }),
+        });
+        const res = await post({ role_slug: 'admin-role', resource_type_slug: 'doc', resource_external_id: 'doc-1' });
+
+        expect([res.status, await heldRoles(), await authorized('admin:manage')]).toEqual([
+          201,
+          [{ slug: 'editor' }],
+          false,
+        ]);
+      });
+
+      it('adds and removes organization-level roles in one PATCH', async () => {
+        await post({ ...rootAssignment, resource_external_id: orgId });
+        const before = await updatedEvents();
+        const res = await patch({
+          add: [{ role_slug: 'viewer', resource_id: rootId }],
+          remove: [{ role_slug: 'editor', resource_id: rootId }],
+        });
+
+        expect([res.status, await res.text(), await heldRoles()]).toEqual([
+          204,
+          '',
+          [{ slug: 'admin-role' }, { slug: 'viewer' }],
+        ]);
+        expect((await updatedEvents()) - before).toBe(1);
+        expect([await authorized('posts:read'), await authorized('admin:manage')]).toEqual([false, true]);
+      });
+
+      it('applies the root entries and the sub-resource entries of one PATCH together', async () => {
+        await req('/authorization/resources', {
+          method: 'POST',
+          body: JSON.stringify({
+            resource_type_slug: 'doc',
+            external_id: 'doc-1',
+            organization_id: orgId,
+            name: 'doc-1',
+          }),
+        });
+        const res = await patch({
+          add: [
+            { role_slug: 'admin-role', resource_id: rootId },
+            { role_slug: 'editor', resource_type_slug: 'doc', resource_external_id: 'doc-1' },
+          ],
+        });
+        const assignments = (await listed()).map((a) => [a.role.slug, a.resource.resource_type_slug]);
+
+        expect(res.status).toBe(204);
+        expect(await heldRoles()).toEqual([{ slug: 'editor' }, { slug: 'admin-role' }]);
+        expect(assignments.sort()).toEqual([
+          ['admin-role', 'organization'],
+          ['editor', 'doc'],
+          ['editor', 'organization'],
+        ]);
+      });
+
+      it('makes no write when a PATCH changes no organization-level role', async () => {
+        const before = await updatedEvents();
+        const res = await patch({
+          add: [{ role_slug: 'editor', resource_id: rootId }],
+          remove: [{ role_slug: 'admin-role', resource_id: rootId }],
+        });
+        expect([res.status, await updatedEvents()]).toEqual([204, before]);
+      });
+
+      it('removes a root role held directly and through a group', async () => {
+        const group = await json(
+          await req(`/organizations/${orgId}/groups`, { method: 'POST', body: JSON.stringify({ name: 'Editors' }) }),
+        );
+        await req(`/organizations/${orgId}/groups/${group.id}/organization-memberships`, {
+          method: 'POST',
+          body: JSON.stringify({ organization_membership_id: membershipId }),
+        });
+        await req(`/authorization/groups/${group.id}/role_assignments`, {
+          method: 'POST',
+          body: JSON.stringify({ role_slug: 'editor', resource_id: rootId }),
+        });
+
+        const res = await patch({ remove: [{ role_slug: 'editor', resource_id: rootId }] });
+
+        expect([res.status, await heldRoles()]).toEqual([204, [{ slug: 'member' }]]);
+      });
+
+      it('refuses to remove a root role held only through a group', async () => {
+        const group = await json(
+          await req(`/organizations/${orgId}/groups`, { method: 'POST', body: JSON.stringify({ name: 'Admins' }) }),
+        );
+        await req(`/organizations/${orgId}/groups/${group.id}/organization-memberships`, {
+          method: 'POST',
+          body: JSON.stringify({ organization_membership_id: membershipId }),
+        });
+        await req(`/authorization/groups/${group.id}/role_assignments`, {
+          method: 'POST',
+          body: JSON.stringify({ role_slug: 'admin-role', resource_id: rootId }),
+        });
+
+        const res = await patch({ remove: [{ role_slug: 'admin-role', resource_id: rootId }] });
+
+        expect([res.status, (await json(res)).code, await heldRoles()]).toEqual([
+          409,
+          'cannot_remove_group_sourced_role',
+          [{ slug: 'editor' }],
+        ]);
+      });
+
+      it('accepts several role_slugs on a membership write', async () => {
+        const res = await req(`/user_management/organization_memberships/${membershipId}`, {
+          method: 'PUT',
+          body: JSON.stringify({ role_slugs: ['editor', 'admin-role'] }),
+        });
+        expect([res.status, (await json(res)).roles]).toEqual([200, [{ slug: 'editor' }, { slug: 'admin-role' }]]);
+      });
+    });
+
+    describe('with multiple roles disabled', () => {
+      beforeEach(() => start(false));
+
+      it('replaces the role on POST, lists one direct assignment and drops the old permissions', async () => {
+        const res = await post({ ...rootAssignment, resource_external_id: orgId });
+        const created = await json(res);
+        const assignments = await listed();
+
+        expect([res.status, await heldRoles()]).toEqual([201, [{ slug: 'admin-role' }]]);
+        expect(assignments.map((a) => [a.id, a.role.slug, a.source.type])).toEqual([
+          [created.id, 'admin-role', 'direct'],
+        ]);
+        expect([await authorized('admin:manage'), await authorized('posts:read')]).toEqual([true, false]);
+      });
+
+      it('answers POST of the role already held with its assignment and no update event', async () => {
+        const before = await updatedEvents();
+        const res = await post({ role_slug: 'editor', resource_id: rootId });
+        const created = await json(res);
+
+        expect([res.status, created.id, await heldRoles(), await updatedEvents()]).toEqual([
+          201,
+          (await listed())[0].id,
+          [{ slug: 'editor' }],
+          before,
+        ]);
+      });
+
+      it('replaces the role with the added one on PATCH', async () => {
+        const res = await patch({
+          add: [{ role_slug: 'admin-role', resource_id: rootId }],
+          remove: [{ role_slug: 'editor', resource_id: rootId }],
+        });
+        expect([res.status, await heldRoles(), await authorized('posts:read')]).toEqual([
+          204,
+          [{ slug: 'admin-role' }],
+          false,
+        ]);
+      });
+
+      it('refuses two different organization-level roles in one PATCH and changes nothing', async () => {
+        await req('/authorization/resources', {
+          method: 'POST',
+          body: JSON.stringify({
+            resource_type_slug: 'doc',
+            external_id: 'doc-1',
+            organization_id: orgId,
+            name: 'doc-1',
+          }),
+        });
+        const res = await patch({
+          add: [
+            { role_slug: 'admin-role', resource_id: rootId },
+            { role_slug: 'viewer', resource_id: rootId },
+            { role_slug: 'editor', resource_type_slug: 'doc', resource_external_id: 'doc-1' },
+          ],
+        });
+
+        expect([res.status, (await json(res)).code, await heldRoles()]).toEqual([
+          422,
+          'multiple_roles_not_enabled',
+          [{ slug: 'editor' }],
+        ]);
+        expect((await listed()).map((a) => a.role.slug)).toEqual(['editor']);
+      });
+
+      it('falls back to the default role when a PATCH removes the only role', async () => {
+        const res = await patch({ remove: [{ role_slug: 'editor', resource_id: rootId }] });
+        expect([res.status, await heldRoles()]).toEqual([204, [{ slug: 'member' }]]);
+      });
+
+      it('refuses several role_slugs on a membership update and keeps the roles', async () => {
+        const res = await req(`/user_management/organization_memberships/${membershipId}`, {
+          method: 'PUT',
+          body: JSON.stringify({ role_slugs: ['editor', 'admin-role'] }),
+        });
+        expect([res.status, (await json(res)).code, await heldRoles()]).toEqual([
+          422,
+          'multiple_roles_not_enabled',
+          [{ slug: 'editor' }],
+        ]);
+      });
+
+      it('accepts a single entry in role_slugs, even repeated', async () => {
+        const res = await req(`/user_management/organization_memberships/${membershipId}`, {
+          method: 'PUT',
+          body: JSON.stringify({ role_slugs: ['admin-role', 'admin-role'] }),
+        });
+        expect([res.status, (await json(res)).roles]).toEqual([200, [{ slug: 'admin-role' }]]);
+      });
+
+      it('refuses several role_slugs on membership create and creates nothing', async () => {
+        const other = await json(
+          await req('/user_management/users', { method: 'POST', body: JSON.stringify({ email: 'two@test.com' }) }),
+        );
+        const res = await req('/user_management/organization_memberships', {
+          method: 'POST',
+          body: JSON.stringify({ organization_id: orgId, user_id: other.id, role_slugs: ['editor', 'admin-role'] }),
+        });
+        const members = await json(await req(`/user_management/organization_memberships?user_id=${other.id}`));
+
+        expect([res.status, (await json(res)).code, members.data.length]).toEqual([
+          422,
+          'multiple_roles_not_enabled',
+          0,
+        ]);
+      });
+    });
   });
 });

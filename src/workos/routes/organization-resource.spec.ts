@@ -197,7 +197,7 @@ describe('Implicit organization resources', () => {
     expect((await json(await req(rootPath(org, 'after')))).updated_at).toBe('2026-01-03T00:00:00.000Z');
     const updatedGrant = (await json(await req(path))).data[0];
     expect(updatedGrant.resource.external_id).toBe('after');
-    expect(updatedGrant.updated_at).toBe('2026-01-03T00:00:00.000Z');
+    expect(updatedGrant.updated_at).toBe(grant.updated_at);
   });
 
   it('keeps the parent and inherited access when a null parent is sent', async () => {
@@ -481,7 +481,17 @@ describe('Implicit organization resources', () => {
       roles: [{ slug: 'reader', name: 'Reader' }],
     });
     const org = await createOrg('cascade');
-    const root = await json(await req(rootPath(org)));
+    const child = await json(
+      await req('/authorization/resources', {
+        method: 'POST',
+        body: JSON.stringify({
+          organization_id: org.id,
+          resource_type_slug: 'workspace',
+          external_id: 'workspace',
+          name: 'Workspace',
+        }),
+      }),
+    );
     const assignments = getWorkOSStore(server.store).roleAssignments;
     async function grant(userId: string) {
       const membership = await json(
@@ -492,7 +502,7 @@ describe('Implicit organization resources', () => {
       );
       const path = `/authorization/organization_memberships/${membership.id}/role_assignments`;
       const ids: string[] = [];
-      for (const body of [{ role_slug: 'reader' }, { role_slug: 'reader', resource_id: root.id }]) {
+      for (const body of [{ role_slug: 'reader' }, { role_slug: 'reader', resource_id: child.id }]) {
         const res = await req(path, { method: 'POST', body: JSON.stringify(body) });
         expect(res.status).toBe(201);
         ids.push((await json(res)).id);
