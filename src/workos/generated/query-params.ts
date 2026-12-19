@@ -294,7 +294,13 @@ export const QUERY_PARAMETERS = {
   'GET /user_management/users/{id}/sessions': ['before', 'after', 'limit', 'order'],
   'GET /user_management/users/{userId}/api_keys': ['before', 'after', 'limit', 'order', 'organization_id'],
   'GET /user_management/users/{userId}/feature-flags': ['before', 'after', 'limit', 'order'],
-  'GET /user_management/users/{user_id}/authorized_applications': ['before', 'after', 'limit', 'order'],
+  'GET /user_management/users/{user_id}/authorized_applications': [
+    'before',
+    'after',
+    'limit',
+    'order',
+    'organization_id',
+  ],
   'GET /user_management/users/{user_id}/connected_accounts/{slug}': [
     'organization_id',
     'supports_multiple_connections',
