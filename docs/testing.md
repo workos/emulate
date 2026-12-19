@@ -503,6 +503,8 @@ The `login_hint` parameter pre-fills the email field, so agent browsers can skip
 
 The login page also lists every account the emulator holds, collapsed behind **Pick an account (N)** and ordered by email, so a test does not have to hard-code an address to sign in as one. Each row submits directly. A user created through the API mid-session appears in the list too. Typing an address that was never seeded still works, which is what sign-up flows rely on.
 
+Hosted AuthKit shows only the email field. To match it, pass `--hide-accounts` (CLI, implies `--interactive`), set `WORKOS_EMULATE_HIDE_ACCOUNTS=1`, or pass `interactiveAuth: { hideAccounts: true }` (programmatic). The list is then left off the page, which also keeps the addresses out of reach of everyone who opens it on a shared instance. Typing an address signs in exactly as before.
+
 ### Choosing an organization
 
 A user with more than one active membership gets a second page, one row per organization, before any code is minted. This mirrors hosted AuthKit, and it matters because the alternative is the API-level `organization_selection_required` response, which a browser client receives mid-callback and cannot act on.
