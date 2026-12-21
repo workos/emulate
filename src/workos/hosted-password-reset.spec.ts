@@ -539,6 +539,7 @@ describe('Hosted password reset pages behind a public URL with a path', () => {
   // without one.
   const PREFIX = '/workos';
   const PUBLIC = `https://example.test${PREFIX}`;
+  const SSO_ORG = 'org_01PREFIXSSO';
   let emulator: Emulator;
 
   beforeAll(async () => {
@@ -546,7 +547,25 @@ describe('Hosted password reset pages behind a public URL with a path', () => {
       port: 0,
       publicUrl: PUBLIC,
       interactiveAuth: { password: true },
-      seed: { users: [{ email: 'prefixed@example.com', password: OLD_PASSWORD, email_verified: true }] },
+      seed: {
+        users: [
+          { email: 'prefixed@example.com', password: OLD_PASSWORD, email_verified: true },
+          { email: 'unverified@example.com', password: OLD_PASSWORD, email_verified: false },
+          { email: 'two-orgs@example.com' },
+        ],
+        organizations: [
+          { name: 'One', memberships: [{ email: 'two-orgs@example.com' }] },
+          { name: 'Two', memberships: [{ email: 'two-orgs@example.com' }] },
+          {
+            id: SSO_ORG,
+            name: 'Sso',
+            domains: [{ domain: 'sso.test', state: 'verified' }],
+            require_sso: true,
+            domain_policy: ['sso.test'],
+          },
+        ],
+        connections: [{ name: 'Sso SAML', organization: 'Sso', connection_type: 'GenericSAML' }],
+      },
     });
   });
 
@@ -579,6 +598,38 @@ describe('Hosted password reset pages behind a public URL with a path', () => {
     const response = await fetch(viaProxy(`${PREFIX}/sso/authorize?${query}`));
     expect(response.status).toBe(200);
     expect(actionOf(await response.text())).toBe(`${PREFIX}/sso/authorize`);
+  });
+
+  it('keeps the prefix on the two redirects to SSO', async () => {
+    // An organization_id that has an SSO connection starts SSO.
+    const query = new URLSearchParams({ redirect_uri: REDIRECT_URI, organization_id: SSO_ORG });
+    const selected = await fetch(viaProxy(`${PREFIX}/user_management/authorize?${query}`), { redirect: 'manual' });
+    expect(redirectTo(selected)).toStartWith(`${PREFIX}/sso/authorize?`);
+
+    // A domain policy that requires SSO sends the email there.
+    const policy = await post(`${PREFIX}/user_management/authorize`, {
+      email: 'anyone@sso.test',
+      redirect_uri: REDIRECT_URI,
+    });
+    expect(redirectTo(policy)).toStartWith(`${PREFIX}/sso/authorize?`);
+  });
+
+  it('keeps the prefix on the verification code page and the organization page', async () => {
+    const codePage = await (
+      await post(`${PREFIX}/user_management/authorize`, {
+        email: 'unverified@example.com',
+        password: OLD_PASSWORD,
+        redirect_uri: REDIRECT_URI,
+      })
+    ).text();
+    expect(codePage).toContain('Verify your email');
+    expect(actionOf(codePage)).toBe(`${PREFIX}/user_management/authorize`);
+
+    const organizationPage = await (
+      await post(`${PREFIX}/user_management/authorize`, { email: 'two-orgs@example.com', redirect_uri: REDIRECT_URI })
+    ).text();
+    expect(organizationPage).toContain('Select an organization');
+    expect(actionOf(organizationPage)).toBe(`${PREFIX}/user_management/authorize`);
   });
 
   it('keeps the prefix from sign-in through reset and back to a successful sign-in', async () => {
