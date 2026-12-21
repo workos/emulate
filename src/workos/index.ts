@@ -50,6 +50,7 @@ import { eventRoutes } from './routes/events.js';
 import { EventBus } from './event-bus.js';
 import {
   STORE_KEYS,
+  STORE_KEY_PREFIXES,
   EVENTS,
   SUBSCRIBABLE_EVENTS,
   DEFAULT_RESOURCE_TYPE_SLUG,
@@ -1418,6 +1419,7 @@ export const workosPlugin: ServicePlugin = {
     });
     ws.passwordResets.setHooks({
       onInsert: (pr) => eventBus.emit({ event: EVENTS.passwordResetCreated, data: formatPasswordReset(pr) }),
+      onDelete: (pr) => ctx.store.deleteData(`${STORE_KEY_PREFIXES.passwordResetSignIn}${pr.id}`),
     });
     // Organization-scoped roles share the roles collection but have their own spec events
     ws.roles.setHooks({

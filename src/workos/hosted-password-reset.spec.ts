@@ -47,6 +47,7 @@ describe('Hosted password reset pages', () => {
           { email: 'reset-expired@example.com', password: OLD_PASSWORD, email_verified: true },
           { email: 'reset-api@example.com', password: OLD_PASSWORD, email_verified: true },
           { email: 'forgot@example.com', password: OLD_PASSWORD, email_verified: true },
+          { email: 'reset-cleanup@example.com' },
           { email: 'journey@example.com', password: OLD_PASSWORD, email_verified: true },
         ],
       },
@@ -316,6 +317,37 @@ describe('Hosted password reset pages', () => {
 
       expect(ws().passwordResets.all().length).toBe(resets);
       expect(eventsNamed('password_reset.created').length).toBe(before);
+    });
+
+    it('drops hosted reset return paths when abandoned links expire or the user is deleted', async () => {
+      const email = 'reset-cleanup@example.com';
+      const start = async () => {
+        expect(
+          (await form('/user_management/authorize/reset-password', { email, redirect_uri: REDIRECT_URI })).status,
+        ).toBe(302);
+        const reset = ws().passwordResets.all().at(-1)!;
+        const key = `${STORE_KEY_PREFIXES.passwordResetSignIn}${reset.id}`;
+        expect(emulator.store.getData(key)).toBeDefined();
+        return { reset, key };
+      };
+
+      const abandoned = await start();
+      ws().passwordResets.update(abandoned.reset.id, { expires_at: new Date(0).toISOString() });
+      const expired = await start();
+      expect(emulator.store.getData(abandoned.key)).toBeUndefined();
+
+      ws().passwordResets.update(expired.reset.id, { expires_at: new Date(0).toISOString() });
+      expect((await fetch(expired.reset.password_reset_url)).status).toBe(400);
+      expect(emulator.store.getData(expired.key)).toBeUndefined();
+
+      const deleted = await start();
+      const response = await fetch(`${emulator.url}/user_management/users/${deleted.reset.user_id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${emulator.apiKey}` },
+      });
+      expect(response.status).toBe(204);
+      expect(ws().passwordResets.get(deleted.reset.id)).toBeUndefined();
+      expect(emulator.store.getData(deleted.key)).toBeUndefined();
     });
 
     it('shows the standalone success notice if the Connect authorization expires before the reset', async () => {

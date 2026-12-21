@@ -1,4 +1,11 @@
-import { type RouteContext, notFound, parseJsonBody, WorkOSApiError, type ApiErrorItem } from '../../core/index.js';
+import {
+  type RouteContext,
+  notFound,
+  parseJsonBody,
+  WorkOSApiError,
+  type ApiErrorItem,
+  type Store,
+} from '../../core/index.js';
 import type { Context } from 'hono';
 import { getWorkOSStore, type WorkOSStore } from '../store.js';
 import {
@@ -101,7 +108,7 @@ export function passwordResetRoutes(ctx: RouteContext, eventBus: EventBus): void
     const resetToken = new URL(c.req.url).searchParams.get('token') ?? '';
     const pr = resetToken ? findReset(ws, resetToken) : undefined;
     if (!pr || !ws.users.get(pr.user_id)) return c.html(INVALID_LINK_PAGE, 404);
-    if (isExpired(pr.expires_at)) return c.html(EXPIRED_LINK_PAGE, 400);
+    if (resetHasExpired(store, pr)) return c.html(EXPIRED_LINK_PAGE, 400);
     return c.html(
       renderResetPasswordPage({ token: resetToken, formAction: publicPath(RESET_PASSWORD_FORM_PATH), email: pr.email }),
     );
@@ -118,7 +125,7 @@ export function passwordResetRoutes(ctx: RouteContext, eventBus: EventBus): void
     const resetToken = field('token');
     const pr = findReset(ws, resetToken);
     if (!pr || !ws.users.get(pr.user_id)) return c.html(INVALID_LINK_PAGE, 404);
-    if (isExpired(pr.expires_at)) return c.html(EXPIRED_LINK_PAGE, 400);
+    if (resetHasExpired(store, pr)) return c.html(EXPIRED_LINK_PAGE, 400);
 
     const chosen = field('new_password');
     const page = (error: string) =>
@@ -133,7 +140,7 @@ export function passwordResetRoutes(ctx: RouteContext, eventBus: EventBus): void
     // Checked before the token is spent, so a typo costs the user nothing but a retry.
     if (chosen !== field('password_match')) return c.html(page('Passwords do not match.'), 400);
     // Read before the confirm, which drops it along with the reset.
-    const signIn = store.getData<string>(`${STORE_KEY_PREFIXES.passwordResetSignIn}${pr.id}`);
+    const signIn = store.getData<string>(resetSignInKey(pr.id));
     try {
       confirmPasswordReset(ctx, resetToken, chosen, eventBus);
     } catch (error) {
@@ -193,7 +200,14 @@ export function passwordResetRoutes(ctx: RouteContext, eventBus: EventBus): void
       const pr = createPasswordReset(ctx, user);
       // The reset link carries only the token, so the sign-in to return to after the reset is
       // kept beside it, for as long as the reset lives.
-      if (signIn) store.setData(`${STORE_KEY_PREFIXES.passwordResetSignIn}${pr.id}`, signIn);
+      if (signIn) {
+        const prefix = STORE_KEY_PREFIXES.passwordResetSignIn;
+        store.deleteDataByPrefix(prefix, (_value, key) => {
+          const reset = ws.passwordResets.get(key.slice(prefix.length));
+          return !reset || isExpired(reset.expires_at);
+        });
+        store.setData(resetSignInKey(pr.id), signIn);
+      }
     }
     return finish(c, signIn, 'reset_password_email_sent');
   });
@@ -238,6 +252,14 @@ export function passwordResetRoutes(ctx: RouteContext, eventBus: EventBus): void
 
 function findReset(ws: WorkOSStore, resetToken: string): WorkOSPasswordReset | undefined {
   return resetToken ? ws.passwordResets.all().find((r) => r.password_reset_token === resetToken) : undefined;
+}
+
+const resetSignInKey = (id: string) => `${STORE_KEY_PREFIXES.passwordResetSignIn}${id}`;
+
+function resetHasExpired(store: Store, reset: WorkOSPasswordReset): boolean {
+  if (!isExpired(reset.expires_at)) return false;
+  store.deleteData(resetSignInKey(reset.id));
+  return true;
 }
 
 function signInFields(read: (name: string) => string | null): Record<string, string> {
@@ -333,7 +355,7 @@ function confirmPasswordReset(
   // An expired token and a password that breaks the policy are reported together, in that
   // order, the way production's resetter collects them before refusing.
   const errors: ApiErrorItem[] = [];
-  if (isExpired(pr.expires_at)) {
+  if (resetHasExpired(store, pr)) {
     errors.push({ code: 'password_reset_token_expired', message: 'The password reset token has expired.' });
   }
   errors.push(...passwordPolicyErrors(newPassword, user.email));
@@ -353,8 +375,6 @@ function confirmPasswordReset(
   ws.passwordResets.delete(pr.id);
   // The reset is how an account is taken back from whoever else is signed in to it.
   revokeSessionsForUser(ws, user.id);
-  // The sign-in a hosted reset returns to, if it started from one; spent with the reset.
-  store.deleteData(`${STORE_KEY_PREFIXES.passwordResetSignIn}${pr.id}`);
 
   // Manual emit: the spec event fires on confirmation, not on a collection insert
   eventBus.emit({ event: EVENTS.passwordResetSucceeded, data: formatPasswordReset(pr) });
