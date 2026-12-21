@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.24.0](https://github.com/workos/emulate/compare/v0.23.0...v0.24.0) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* **email-verification:** answer send as production does ([#253](https://github.com/workos/emulate/issues/253))
+* **interactive:** ask every user for a password under --interactive-password ([#244](https://github.com/workos/emulate/issues/244))
+
+### Features
+
+* Add public URL and hosted password reset pages ([#250](https://github.com/workos/emulate/issues/250)) ([316e628](https://github.com/workos/emulate/commit/316e628070b3bd9dca0f63b365e0f6672aca4ac5))
+* **interactive:** add --hide-accounts to serve the email page without the account list ([#247](https://github.com/workos/emulate/issues/247)) ([7cfa775](https://github.com/workos/emulate/commit/7cfa775205a3bdd1ceb9e6f1e5f388cdd29e2e31))
+* **seed:** set the password policy with passwordPolicy ([#252](https://github.com/workos/emulate/issues/252)) ([5892b12](https://github.com/workos/emulate/commit/5892b12441f42c37f88b24a0c6fba88419b03161))
+* **users:** import bcrypt password hashes on create and update ([#245](https://github.com/workos/emulate/issues/245)) ([9d187a3](https://github.com/workos/emulate/commit/9d187a38d8326676c8663e580c9e2518222b5555))
+* **webhooks:** add flags for the webhook retry count and maximum delay ([#246](https://github.com/workos/emulate/issues/246)) ([b14d626](https://github.com/workos/emulate/commit/b14d626d8f4006348ec59232e736bef3046b4271))
+
+
+### Bug Fixes
+
+* **authorization:** write a role assigned on the organization resource to the membership ([#237](https://github.com/workos/emulate/issues/237)) ([c71963a](https://github.com/workos/emulate/commit/c71963a8e9938fcad98154f07f4f68e256810a4b))
+* **connections:** respect the state filter on GET /connections ([#235](https://github.com/workos/emulate/issues/235)) ([1c52f09](https://github.com/workos/emulate/commit/1c52f09870ae9b9070b8de65351abb60ea8eee59))
+* **email-verification:** answer send as production does ([#253](https://github.com/workos/emulate/issues/253)) ([c69b6fe](https://github.com/workos/emulate/commit/c69b6fee0a33ba19e91b4244ee8bac4f22897e15))
+* Fix flaky Agent Auth access token TTL ([#251](https://github.com/workos/emulate/issues/251)) ([464a85b](https://github.com/workos/emulate/commit/464a85b4ca9229132aef16ec1349add762fc7afd))
+* **interactive:** ask every user for a password under --interactive-password ([#244](https://github.com/workos/emulate/issues/244)) ([2225dfb](https://github.com/workos/emulate/commit/2225dfb496e0ae812124a5dc57d9d991205bfb0e))
+* **magic-auth:** honor the invitation_token sent when the code is created ([#238](https://github.com/workos/emulate/issues/238)) ([1c221ab](https://github.com/workos/emulate/commit/1c221abc3a0392c828b63604c9a069ff51d93d62))
+
 ## [0.23.0](https://github.com/workos/emulate/compare/v0.22.0...v0.23.0) (2026-12-14)
 
 
