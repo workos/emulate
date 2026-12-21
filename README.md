@@ -108,6 +108,7 @@ workos-emulate --port 9100 --json
 workos-emulate --seed workos-emulate.config.yaml
 workos-emulate --interactive          # serve login pages for E2E browser testing
 workos-emulate --interactive-password # ...and ask a user who has a password for it
+workos-emulate --hide-accounts        # ...with only the email field, no account list
 workos-emulate --signing-key ci-key.pem --issuer https://api.workos.com  # stable JWKS and iss
 workos-emulate --redirect-hosts app.example.test  # allow a non-localhost redirect_uri
 workos-emulate --public-url https://workos.dev.example.test  # build minted links from the URL clients reach

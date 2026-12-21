@@ -5,7 +5,7 @@ import chalk from 'chalk';
 import { parse as parseYaml } from 'yaml';
 import { createEmulator, type EmulatorSeedConfig } from './index.js';
 import { normalizePublicUrl } from './public-url.js';
-import { checkForUpdates, shouldCheckForUpdates } from './version-check.js';
+import { checkForUpdates, isEnabledEnvironmentValue, shouldCheckForUpdates } from './version-check.js';
 import { VERSION } from './version.js';
 import { validateSeedConfig, formatValidationErrors } from './workos/config-validator.js';
 
@@ -24,6 +24,7 @@ interface CliArgs {
   version: boolean;
   interactive: boolean;
   interactivePassword: boolean;
+  hideAccounts: boolean;
   validateConfig: boolean;
 }
 
@@ -73,6 +74,8 @@ Options:
   --interactive-password
                       Also ask a user who has a password for it on the AuthKit login page, as
                       hosted AuthKit does (implies --interactive)
+  --hide-accounts     Leave the account list off the AuthKit login page, so it shows only the
+                      email field, as hosted AuthKit does (implies --interactive)
   --validate-config   Validate seed config file without starting server
   --json              Print startup details as JSON
   --version, -v       Print the installed version
@@ -85,6 +88,7 @@ Environment:
   WORKOS_EMULATE_PUBLIC_URL=<url>        Same as --public-url
   WORKOS_EMULATE_REDIRECT_HOSTS=<hosts>  Same as --redirect-hosts
   WORKOS_EMULATE_REQUESTS_PER_MINUTE=<n> Same as --requests-per-minute
+  WORKOS_EMULATE_HIDE_ACCOUNTS=1         Same as --hide-accounts
   NO_UPDATE_NOTIFIER=1                   Disable update checks
   WORKOS_EMULATE_DISABLE_UPDATE_CHECK=1  Disable update checks
 `);
@@ -98,6 +102,7 @@ function parseArgs(argv: string[]): CliArgs {
     version: false,
     interactive: false,
     interactivePassword: false,
+    hideAccounts: false,
     validateConfig: false,
   };
 
@@ -129,6 +134,12 @@ function parseArgs(argv: string[]): CliArgs {
     if (arg === '--interactive-password') {
       parsed.interactive = true;
       parsed.interactivePassword = true;
+      continue;
+    }
+
+    if (arg === '--hide-accounts') {
+      parsed.interactive = true;
+      parsed.hideAccounts = true;
       continue;
     }
 
@@ -329,6 +340,7 @@ async function main(): Promise<void> {
     (requestsPerMinuteEnv
       ? parseRequestsPerMinute(requestsPerMinuteEnv, 'WORKOS_EMULATE_REQUESTS_PER_MINUTE')
       : undefined);
+  const hideAccounts = argv.hideAccounts || isEnabledEnvironmentValue(process.env.WORKOS_EMULATE_HIDE_ACCOUNTS);
 
   const emulator = await createEmulator({
     port: argv.port,
@@ -339,7 +351,7 @@ async function main(): Promise<void> {
     publicUrl,
     signingKey: signingKeyPath || kid ? { privateKey: readSigningKey(signingKeyPath), kid } : undefined,
     allowedRedirectHosts,
-    interactiveAuth: argv.interactivePassword ? { password: true } : argv.interactive,
+    interactiveAuth: argv.interactive || hideAccounts ? { password: argv.interactivePassword, hideAccounts } : false,
   });
 
   if (argv.json) {

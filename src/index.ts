@@ -46,6 +46,7 @@ export interface EmulatorSeedConfig {
   resourceIndicators?: WorkOSSeedConfig['resourceIndicators'];
   jwtTemplate?: WorkOSSeedConfig['jwtTemplate'];
   sessionSettings?: WorkOSSeedConfig['sessionSettings'];
+  multipleRoles?: WorkOSSeedConfig['multipleRoles'];
   featureFlags?: WorkOSSeedConfig['featureFlags'];
   directories?: WorkOSSeedConfig['directories'];
   agentBlueprints?: WorkOSSeedConfig['agentBlueprints'];
@@ -103,7 +104,8 @@ export interface EmulatorOptions {
   /**
    * Serve login pages from the authorize endpoints instead of redirecting straight back with a
    * code, for browser-driven tests. `true` serves the email-only page; `{ password: true }` also
-   * asks a user who has a password for it, as hosted AuthKit does. See `InteractiveAuthOptions`.
+   * asks a user who has a password for it, as hosted AuthKit does, and `{ hideAccounts: true }`
+   * leaves the account list off the email page. See `InteractiveAuthOptions`.
    */
   interactiveAuth?: boolean | InteractiveAuthOptions;
   webhookRetryConfig?: {
@@ -122,6 +124,13 @@ export interface InteractiveAuthOptions {
    * one-step email page is what existing browser suites were written against.
    */
   password?: boolean;
+  /**
+   * Leave the "Pick an account" list off the AuthKit email page, so it shows only the email field,
+   * as hosted AuthKit does. Typing an address signs in exactly as before. For an instance shared
+   * by many people or holding many users, where the list is long and shows every address to every
+   * visitor. Off by default.
+   */
+  hideAccounts?: boolean;
 }
 
 export interface Emulator {
@@ -182,6 +191,9 @@ export async function createEmulator(options: EmulatorOptions = {}): Promise<Emu
       store.setData(STORE_KEYS.interactiveAuth, true);
       if (typeof options.interactiveAuth === 'object' && options.interactiveAuth.password) {
         store.setData(STORE_KEYS.interactivePassword, true);
+      }
+      if (typeof options.interactiveAuth === 'object' && options.interactiveAuth.hideAccounts) {
+        store.setData(STORE_KEYS.interactiveHideAccounts, true);
       }
     }
     if (allowedRedirectHosts.length > 0) store.setData(STORE_KEYS.allowedRedirectHosts, allowedRedirectHosts);

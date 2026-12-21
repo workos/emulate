@@ -2,6 +2,7 @@
  * Tests for interactive auth mode (HTML login pages)
  */
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
+import { withCli, type CliStartup } from '../cli.test-utils.js';
 import { createEmulator, type Emulator } from '../index.js';
 import { getWorkOSStore } from './store.js';
 import { STORE_KEY_PREFIXES } from './constants.js';
@@ -205,6 +206,91 @@ describe('Interactive Auth Mode after reset()', () => {
       await emulator.close();
     }
   });
+});
+
+/**
+ * `interactiveAuth: { hideAccounts: true }` serves the email field alone, as hosted AuthKit does,
+ * for an instance whose account list is long or shared with people who should not see it.
+ */
+describe('Interactive Auth Mode with the accounts hidden', () => {
+  const page = (emulator: Emulator) =>
+    fetch(`${emulator.url}/user_management/authorize?redirect_uri=http://localhost:3000/callback`).then((res) =>
+      res.text(),
+    );
+  const seed = { users: [{ email: 'listed@example.com' }] };
+
+  it('lists the accounts by default', async () => {
+    const emulator = await createEmulator({ port: 0, interactiveAuth: true, seed });
+    try {
+      expect(await page(emulator)).toContain('Pick an account (1)');
+    } finally {
+      await emulator.close();
+    }
+  });
+
+  it('leaves the list off, also after reset(), and still signs in a typed email', async () => {
+    const emulator = await createEmulator({ port: 0, interactiveAuth: { hideAccounts: true }, seed });
+    try {
+      const html = await page(emulator);
+      expect(html).not.toContain('Pick an account');
+      expect(html).not.toContain('listed@example.com');
+      expect(html).toContain('name="email"');
+
+      emulator.reset();
+      expect(await page(emulator)).not.toContain('Pick an account');
+
+      const res = await fetch(`${emulator.url}/user_management/authorize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ redirect_uri: 'http://localhost:3000/callback', email: 'listed@example.com' }),
+        redirect: 'manual',
+      });
+      expect(res.status).toBe(302);
+      expect(res.headers.get('location')).toContain('code=');
+    } finally {
+      await emulator.close();
+    }
+  });
+});
+
+describe('--hide-accounts', () => {
+  /** The email page of a CLI-started emulator, which holds no users, so the list is judged by its markup. */
+  const emailPage = async (startup: CliStartup) => {
+    const res = await fetch(`${startup.url}/user_management/authorize?redirect_uri=http://localhost:3000/callback`, {
+      redirect: 'manual',
+    });
+    return { status: res.status, html: await res.text() };
+  };
+  const createUser = (startup: CliStartup) =>
+    fetch(`${startup.url}/user_management/users`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${startup.apiKey}` },
+      body: JSON.stringify({ email: 'listed@example.com' }),
+    });
+
+  it('serves the email field alone, and implies --interactive', async () => {
+    await withCli(['--hide-accounts'], {}, async (startup) => {
+      expect((await createUser(startup)).status).toBe(201);
+      const { status, html } = await emailPage(startup);
+      expect(status).toBe(200);
+      expect(html).toContain('name="email"');
+      expect(html).not.toContain('Pick an account');
+    });
+  }, 20000);
+
+  it('reads WORKOS_EMULATE_HIDE_ACCOUNTS', async () => {
+    await withCli(['--interactive'], { WORKOS_EMULATE_HIDE_ACCOUNTS: '1' }, async (startup) => {
+      expect((await createUser(startup)).status).toBe(201);
+      expect((await emailPage(startup)).html).not.toContain('Pick an account');
+    });
+  }, 20000);
+
+  it('keeps the list without it', async () => {
+    await withCli(['--interactive'], {}, async (startup) => {
+      expect((await createUser(startup)).status).toBe(201);
+      expect((await emailPage(startup)).html).toContain('Pick an account (1)');
+    });
+  }, 20000);
 });
 
 /**

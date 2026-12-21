@@ -896,7 +896,10 @@ export function authRoutes(ctx: RouteContext): void {
           // Every user the emulator holds, seeded or created through the API since; the page
           // sorts them. Behind --interactive, and the same list is already readable from
           // GET /user_management/users, so this discloses nothing it did not already hand out.
-          users: ws.users.all().map((u) => ({ email: u.email, name: u.name })),
+          // Left off under --hide-accounts, which serves the email field alone as hosted AuthKit does.
+          users: store.getData<boolean>(STORE_KEYS.interactiveHideAccounts)
+            ? undefined
+            : ws.users.all().map((u) => ({ email: u.email, name: u.name })),
         }),
       );
     }

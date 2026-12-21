@@ -9,7 +9,13 @@ import {
 } from '../../core/index.js';
 import { getWorkOSStore } from '../store.js';
 import { formatMembership, formatListResponse, liveMembershipFor } from '../helpers.js';
-import { invalidRole, membershipRoleFields, roleSlugsFromBody, undefinedRoleSlug } from '../membership-roles.js';
+import {
+  assertRolesAllowed,
+  invalidRole,
+  membershipRoleFields,
+  roleSlugsFromBody,
+  undefinedRoleSlug,
+} from '../membership-roles.js';
 import { deleteAgentInstancesForMembership, revokeAgentSessionsForMembership } from '../agent-sessions.js';
 
 export function membershipRoutes(ctx: RouteContext): void {
@@ -39,6 +45,7 @@ export function membershipRoutes(ctx: RouteContext): void {
     // Production resolves the requested roles before it looks at any existing membership, and
     // a slug that names no role of this organization or of the environment is a 422.
     const requestedSlugs = roleSlugsFromBody(body);
+    if (requestedSlugs) assertRolesAllowed(store, requestedSlugs);
     if (requestedSlugs && undefinedRoleSlug(ws, organizationId, requestedSlugs)) throw invalidRole(422);
 
     const existing = liveMembershipFor(ws, organizationId, userId);
@@ -126,6 +133,7 @@ export function membershipRoutes(ctx: RouteContext): void {
 
     const roleSlugs = roleSlugsFromBody(body);
     if (roleSlugs) {
+      assertRolesAllowed(store, roleSlugs);
       if (undefinedRoleSlug(ws, m.organization_id, roleSlugs)) throw invalidRole(422);
       Object.assign(updates, membershipRoleFields(ws, m.organization_id, roleSlugs));
     }
