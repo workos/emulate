@@ -6,6 +6,8 @@
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
 import { createEmulator, type Emulator } from '../index.js';
 import { getWorkOSStore } from './store.js';
+import { createConnectAuthorizeRequest, type ConnectAuthorizeRequest } from './connect-authorize-request.js';
+import { STORE_KEY_PREFIXES } from './constants.js';
 
 const NEW_PASSWORD = 'correct horse battery staple';
 const OLD_PASSWORD = 'old-secret';
@@ -289,6 +291,36 @@ describe('Hosted password reset pages', () => {
       expect(eventsNamed('password_reset.created').length).toBe(before);
     });
 
+    it('shows the standalone success notice if the Connect authorization expires before the reset', async () => {
+      const email = 'forgot@example.com';
+      const request = createConnectAuthorizeRequest(emulator.store, {
+        client_id: 'client_reset',
+        redirect_uri: REDIRECT_URI,
+        state: null,
+        code_challenge: null,
+        code_challenge_method: null,
+        scope: [],
+        resource: null,
+        nonce: null,
+      });
+      const sent = location(
+        await form('/user_management/authorize/reset-password', { email, connect_request: request }),
+      );
+      expect(sent.pathname).toBe('/user_management/authorize');
+      expect(await (await get(sent.href)).text()).toContain(EMAIL_SENT);
+
+      const key = `${STORE_KEY_PREFIXES.connectAuthorize}${request}`;
+      const authorize = emulator.store.getData<ConnectAuthorizeRequest>(key)!;
+      emulator.store.setData(key, { ...authorize, expires_at: new Date(0).toISOString() });
+      const reset = ws().passwordResets.all().at(-1)!;
+      const completed = location(await submitReset(reset.password_reset_token, NEW_PASSWORD));
+      expect(completed.pathname).toBe('/user_management/authorize/reset-password');
+      expect(completed.search).toBe('?message=password_updated');
+      const notice = await get(completed.href);
+      expect(notice.status).toBe(200);
+      expect(await notice.text()).toContain(PASSWORD_UPDATED);
+    });
+
     it('shows a notice only for the messages it knows', async () => {
       for (const message of ['hello', 'constructor', '__proto__']) {
         const res = await get(`/user_management/authorize?redirect_uri=${REDIRECT_URI}&message=${message}`);
@@ -483,14 +515,25 @@ describe('Hosted password reset pages behind a public URL with a path', () => {
     return res.headers.get('location') ?? '';
   };
 
-  it('keeps the prefix on every form, link and redirect of the reset pages', async () => {
-    // The password step, as the proxy forwards it, links to the reset-password page under the prefix.
-    const step = await fetch(new URL('/user_management/authorize', emulator.url), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ email: 'prefixed@example.com', redirect_uri: REDIRECT_URI, state: 's1' }),
-    });
-    const requestHref = linkOf(await step.text(), 'Reset password');
+  it('keeps the prefix on the hosted SSO sign-in form', async () => {
+    const query = new URLSearchParams({ client_id: 'client_prefixed', redirect_uri: REDIRECT_URI });
+    const response = await fetch(viaProxy(`${PREFIX}/sso/authorize?${query}`));
+    expect(response.status).toBe(200);
+    expect(actionOf(await response.text())).toBe(`${PREFIX}/sso/authorize`);
+  });
+
+  it('keeps the prefix from sign-in through reset and back to a successful sign-in', async () => {
+    const email = 'prefixed@example.com';
+    const authorize = `${PREFIX}/user_management/authorize?${new URLSearchParams({
+      redirect_uri: REDIRECT_URI,
+      state: 's1',
+    })}`;
+    const signIn = await (await fetch(viaProxy(authorize))).text();
+    const step = await post(actionOf(signIn), { ...hiddenFields(signIn), email });
+    const passwordPage = await step.text();
+    expect(actionOf(passwordPage)).toBe(`${PREFIX}/user_management/authorize`);
+    expect(linkOf(passwordPage, 'Use a different account')).toBe(authorize);
+    const requestHref = linkOf(passwordPage, 'Reset password');
     expect(requestHref).toStartWith(`${PREFIX}/user_management/authorize/reset-password?`);
 
     const requestPage = await (await fetch(viaProxy(requestHref))).text();
@@ -504,9 +547,7 @@ describe('Hosted password reset pages behind a public URL with a path', () => {
     expect(actionOf(emptyPage)).toBe(`${PREFIX}/user_management/authorize/reset-password`);
     expect(linkOf(emptyPage, 'Back to sign in')).toStartWith(`${PREFIX}/user_management/authorize?`);
 
-    const sent = redirectTo(
-      await post(actionOf(requestPage), { ...hiddenFields(requestPage), email: 'prefixed@example.com' }),
-    );
+    const sent = redirectTo(await post(actionOf(requestPage), { ...hiddenFields(requestPage), email }));
     expect(sent).toStartWith(`${PREFIX}/user_management/authorize?`);
     expect(await (await fetch(viaProxy(sent))).text()).toContain(EMAIL_SENT);
 
@@ -537,7 +578,16 @@ describe('Hosted password reset pages behind a public URL with a path', () => {
       }),
     );
     expect(updated).toStartWith(`${PREFIX}/user_management/authorize?`);
-    expect(await (await fetch(viaProxy(updated))).text()).toContain(PASSWORD_UPDATED);
+    const completed = await (await fetch(viaProxy(updated))).text();
+    expect(completed).toContain(PASSWORD_UPDATED);
+    const newPasswordStep = await post(actionOf(completed), { ...hiddenFields(completed), email });
+    const newPasswordPage = await newPasswordStep.text();
+    const callback = new URL(
+      redirectTo(await post(actionOf(newPasswordPage), { ...hiddenFields(newPasswordPage), password: NEW_PASSWORD })),
+    );
+    expect(`${callback.origin}${callback.pathname}`).toBe(REDIRECT_URI);
+    expect(callback.searchParams.get('state')).toBe('s1');
+    expect(callback.searchParams.get('code')).toBeTruthy();
   });
 
   it('keeps the prefix when there is no sign-in to return to', async () => {
@@ -584,7 +634,7 @@ describe('Hosted password reset pages outside interactive mode', () => {
     const legacy = await fetch(
       `${emulator.url}/user_management/password_reset/confirm${new URL(password_reset_url).search}`,
     );
-    expect(legacy.status).toBe(404);
+    expect(legacy.status).toBe(401);
     expect(legacy.headers.get('content-type')).toContain('application/json');
 
     expect((await fetch(`${emulator.url}/user_management/authorize/reset-password`)).status).toBe(404);

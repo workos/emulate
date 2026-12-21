@@ -8,6 +8,7 @@ export interface RouteContext {
   store: Store;
   jwt: JWTManager;
   baseUrl: string;
+  publicUrl?: string;
 }
 
 export interface ServicePlugin {

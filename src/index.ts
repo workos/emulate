@@ -146,7 +146,6 @@ export async function createEmulator(options: EmulatorOptions = {}): Promise<Emu
   const hostname = options.hostname || '127.0.0.1';
   // Validated before anything binds, so a bad value fails the boot without holding the port.
   const publicUrl = options.publicUrl === undefined ? undefined : normalizePublicUrl(options.publicUrl, 'publicUrl');
-  const baseUrl = publicUrl ?? `http://localhost:${port}`;
 
   // `apiKeys` may be the legacy auth allow-list map or an array of API key resources.
   // - map form: use it as the allow-list.
@@ -165,11 +164,12 @@ export async function createEmulator(options: EmulatorOptions = {}): Promise<Emu
   const { app, store, jwt, ctx } = createServer(workosPlugin, {
     port,
     requestsPerMinute: options.requestsPerMinute,
-    baseUrl,
+    baseUrl: publicUrl,
     apiKeys,
     issuer: options.issuer,
     signingKey: options.signingKey,
   });
+  ctx.publicUrl = publicUrl;
 
   // Normalized here so a malformed host fails at startup instead of never matching a request.
   const allowedRedirectHosts = normalizeRedirectHosts(options.allowedRedirectHosts ?? []);

@@ -7,6 +7,7 @@ import { authMiddleware, widgetAuthMiddleware, type ApiKeyMap, type WorkOSAppEnv
 import { errorHooksMiddleware } from './error-hooks.js';
 import { exchangeInspectorMiddleware } from './inspector.js';
 import type { ServicePlugin, RouteContext } from './plugin.js';
+import { STORE_KEYS } from '../workos/constants.js';
 
 export interface ServerOptions {
   port?: number;
@@ -121,7 +122,11 @@ export function createServer(plugin: ServicePlugin, options: ServerOptions = {})
     // The link a password reset carries opens the hosted reset page, on GET only: at
     // /reset-password, and at the confirm endpoint's path for links minted before that. POST to the
     // confirm path is the JSON API, which keeps its API key; nothing is served on POST /reset-password.
-    if (c.req.method === 'GET' && (path === '/reset-password' || path === '/user_management/password_reset/confirm')) {
+    if (
+      c.req.method === 'GET' &&
+      (path === '/reset-password' ||
+        (path === '/user_management/password_reset/confirm' && store.getData(STORE_KEYS.interactiveAuth) === true))
+    ) {
       return next();
     }
     if (OPENID_CONFIGURATION.test(path)) return next();

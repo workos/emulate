@@ -9,13 +9,13 @@ export function normalizePublicUrl(value: string, source: string): string {
   try {
     url = new URL(value);
   } catch {
-    throw new Error(`Invalid ${source}: ${value} (must be an absolute http or https URL)`);
+    throw new Error(`Invalid ${source}: must be an absolute http or https URL`);
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new Error(`Invalid ${source}: ${value} (must be an absolute http or https URL)`);
+    throw new Error(`Invalid ${source}: must be an absolute http or https URL`);
   }
-  if (url.search || url.hash || url.username || url.password) {
-    throw new Error(`Invalid ${source}: ${value} (must not carry a query, fragment or credentials)`);
+  if (url.href.includes('?') || url.href.includes('#') || url.username || url.password) {
+    throw new Error(`Invalid ${source}: must not carry a query, fragment or credentials`);
   }
   return `${url.origin}${url.pathname}`.replace(/\/+$/, '');
 }
@@ -26,5 +26,7 @@ export function normalizePublicUrl(value: string, source: string): string {
  * path would leave the prefix and miss the emulator. Without a path in `baseUrl` it is `path`.
  */
 export function publicPath(baseUrl: string, path: string): string {
-  return `${new URL(baseUrl).pathname.replace(/\/+$/, '')}${path}`;
+  const { origin, pathname } = new URL(baseUrl);
+  const prefix = pathname.replace(/\/+$/, '');
+  return `${prefix.startsWith('//') ? origin : ''}${prefix}${path}`;
 }

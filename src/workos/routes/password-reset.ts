@@ -18,6 +18,7 @@ import type { EventBus } from '../event-bus.js';
 import type { WorkOSPasswordReset, WorkOSUser } from '../entities.js';
 import { publicPath as publicUrlPath } from '../../public-url.js';
 import { renderRequestResetPage, renderMessagePage, renderResetPasswordPage } from '../login-page.js';
+import { getConnectAuthorizeRequest } from '../connect-authorize-request.js';
 
 /** Production's `PASSWORD_RESET_TOKEN_EXPIRATION_IN_MINUTES` (`userland-password-resetter.ts`). */
 export const PASSWORD_RESET_TOKEN_TTL_MINUTES = 15;
@@ -86,7 +87,12 @@ export function passwordResetRoutes(ctx: RouteContext): void {
    * notice on its own.
    */
   const finish = (c: Context, signIn: string | undefined, message: string) => {
-    if (signIn) return c.redirect(`${signIn}&message=${message}`, 302);
+    if (signIn) {
+      const connectRequest = new URL(signIn, ctx.baseUrl).searchParams.get('connect_request');
+      if (!connectRequest || getConnectAuthorizeRequest(store, connectRequest)) {
+        return c.redirect(`${signIn}&message=${message}`, 302);
+      }
+    }
     return c.redirect(`${publicPath(REQUEST_RESET_PATH)}?message=${message}`, 302);
   };
 

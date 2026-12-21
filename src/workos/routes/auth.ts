@@ -421,6 +421,7 @@ interface AuthorizeParams {
 export function authRoutes(ctx: RouteContext): void {
   const { app, store, jwt } = ctx;
   const ws = getWorkOSStore(store);
+  const authorizePath = () => publicPath(ctx.baseUrl, '/user_management/authorize');
 
   /**
    * The authorize parameters a page carries through its form, so the POST that follows finishes
@@ -483,7 +484,7 @@ export function authRoutes(ctx: RouteContext): void {
       if (state) sso.set('state', state);
       if (codeChallenge) sso.set('code_challenge', codeChallenge);
       if (codeChallengeMethod) sso.set('code_challenge_method', codeChallengeMethod);
-      return c.redirect(`/sso/authorize?${sso.toString()}`);
+      return c.redirect(`${publicPath(ctx.baseUrl, '/sso/authorize')}?${sso.toString()}`);
     }
 
     let user;
@@ -584,7 +585,7 @@ export function authRoutes(ctx: RouteContext): void {
       if (organizationId) fields.organization_id = organizationId;
       // Back to the email page with the same authorize parameters, minus the address itself:
       // "a different account" means a different email.
-      const backHref = `/user_management/authorize?${new URLSearchParams(fields).toString()}`;
+      const backHref = `${authorizePath()}?${new URLSearchParams(fields).toString()}`;
       // The same authorize parameters plus the address as a `login_hint`, as the authorize
       // endpoint takes it, so the reset-password page can pre-fill it and lead back here.
       // Under the public URL's path, like every link of the reset pages.
@@ -615,7 +616,7 @@ export function authRoutes(ctx: RouteContext): void {
         const page = (error?: string) =>
           renderPasswordPage({
             email: user.email,
-            formAction: '/user_management/authorize',
+            formAction: authorizePath(),
             hiddenFields: { ...fields, email: user.email },
             backHref,
             resetHref,
@@ -650,7 +651,7 @@ export function authRoutes(ctx: RouteContext): void {
           renderCodePage({
             ...options,
             email: user.email,
-            formAction: '/user_management/authorize',
+            formAction: authorizePath(),
             hiddenFields: { ...fields, email: user.email, pending_authentication_token: carryLogin() },
             backHref,
           }),
@@ -780,7 +781,7 @@ export function authRoutes(ctx: RouteContext): void {
           renderOrganizationSelectPage({
             email: user.email,
             organizations: selectable,
-            formAction: '/user_management/authorize',
+            formAction: authorizePath(),
             hiddenFields,
           }),
         );
@@ -866,7 +867,7 @@ export function authRoutes(ctx: RouteContext): void {
           const value = url.searchParams.get(key);
           if (value) sso.set(key, value);
         }
-        return c.redirect(`/sso/authorize?${sso.toString()}`);
+        return c.redirect(`${publicPath(ctx.baseUrl, '/sso/authorize')}?${sso.toString()}`);
       }
     }
 
@@ -888,7 +889,7 @@ export function authRoutes(ctx: RouteContext): void {
           title: 'Sign In',
           subtitle: 'Enter your email to sign in to your account.',
           emailHint: loginHint ?? undefined,
-          formAction: '/user_management/authorize',
+          formAction: authorizePath(),
           hiddenFields,
           // The notice the reset-password pages send the user back here with. Only known keys.
           notice: signInNotice(url.searchParams.get('message')),

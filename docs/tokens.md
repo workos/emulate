@@ -176,10 +176,11 @@ Those five fields are the whole document production returns. `subject_types_supp
 required — a client that needs them fails against WorkOS too, and an emulator that papered over
 that would be hiding the failure rather than reproducing it.
 
-The endpoints follow the host the document was fetched over, so reaching the emulator as
+With a [public URL](#public-url), discovery advertises endpoints under that URL, including its path.
+Otherwise the endpoints follow the request origin, so reaching the emulator as
 `host.docker.internal` or a compose service name gets a document pointing back at that name rather
-than at localhost. `issuer` is the one field that does not: it has to equal the `iss` the emulator
-mints, whatever name the document was fetched under. If a strict client enforces OIDC Discovery
+than at localhost. `issuer` always matches the `iss` the emulator mints, whatever name the
+document was fetched under. If a strict client enforces OIDC Discovery
 §4.3 — `issuer` must equal the URL the document was fetched from — and you reach the emulator under
 a name other than its own base URL, set `--issuer` to that name.
 
@@ -277,6 +278,8 @@ Programmatically, `createEmulator({ publicUrl: 'https://workos.dev.example.test'
 The value must be an absolute `http` or `https` URL without a query, fragment or credentials, or the
 emulator refuses to start; a trailing slash is dropped. A path is kept, and a proxy serving the
 emulator under it must strip it before forwarding, since the routes themselves are mounted at `/`.
-The hosted password reset pages put the path in front of every form action, link and redirect they
-send a browser to. The sign-in pages do not yet: their forms post to the bare path.
-The emulator still listens where `--host` and `--port` say: the public URL only changes the links.
+Hosted sign-in and password reset keep that path on forms, links and redirects back to the emulator.
+OIDC and OAuth discovery also advertise endpoints under the public URL. The AuthKit-domain
+documents remain at the well-known routes under the proxy prefix; clients that need the RFC 8414
+path-inserted URL require a proxy mapping for it.
+The emulator still listens where `--host` and `--port` say.

@@ -5,7 +5,7 @@
 import { describe, it, expect, afterEach } from 'bun:test';
 import { createEmulator, type Emulator } from './index.js';
 import { runCli, withCli } from './cli.test-utils.js';
-import { normalizePublicUrl } from './public-url.js';
+import { normalizePublicUrl, publicPath } from './public-url.js';
 
 const PUBLIC = 'https://workos.example.test';
 
@@ -63,13 +63,37 @@ describe('publicUrl', () => {
     expect(reset.password_reset_url).toStartWith(`${PUBLIC}/reset-password?token=`);
   });
 
-  it('is the default issuer, as the bound URL is without it', async () => {
-    emulator = await createEmulator({ port: 0, publicUrl: PUBLIC });
+  it('uses the public URL and its path for the AuthKit issuer and discovery endpoints', async () => {
+    const base = `${PUBLIC}/workos`;
+    emulator = await createEmulator({ port: 0, publicUrl: base });
     const discovery = await json(
       await fetch(`${emulator.url}/user_management/client_123/.well-known/openid-configuration`),
     );
-    expect(discovery.issuer).toBe(`${PUBLIC}/user_management/client_123`);
+    expect(discovery).toMatchObject({
+      issuer: `${base}/user_management/client_123`,
+      authorization_endpoint: `${base}/user_management/authorize`,
+      token_endpoint: `${base}/user_management/authenticate`,
+      jwks_uri: `${base}/sso/jwks/client_123`,
+    });
   });
+
+  it.each(['oauth-authorization-server', 'openid-configuration'])(
+    'uses the public URL and its path for /.well-known/%s discovery',
+    async (document) => {
+      const base = `${PUBLIC}/workos`;
+      emulator = await createEmulator({ port: 0, publicUrl: base });
+      const discovery = await json(await fetch(`${emulator.url}/.well-known/${document}`));
+      expect(discovery).toMatchObject({
+        issuer: base,
+        authorization_endpoint: `${base}/oauth2/authorize`,
+        token_endpoint: `${base}/oauth2/token`,
+        jwks_uri: `${base}/oauth2/jwks`,
+      });
+      if (document === 'oauth-authorization-server') {
+        expect(discovery.registration_endpoint).toBe(`${base}/oauth2/register`);
+      }
+    },
+  );
 
   it('leaves a pinned issuer alone', async () => {
     emulator = await createEmulator({ port: 0, publicUrl: PUBLIC, issuer: 'https://issuer.example.test' });
@@ -77,6 +101,7 @@ describe('publicUrl', () => {
       await fetch(`${emulator.url}/user_management/client_123/.well-known/openid-configuration`),
     );
     expect(discovery.issuer).toBe('https://issuer.example.test/user_management/client_123');
+    expect(discovery.jwks_uri).toBe(`${PUBLIC}/sso/jwks/client_123`);
   });
 
   it('changes nothing when absent: links and the issuer use the bound URL', async () => {
@@ -94,13 +119,20 @@ describe('publicUrl', () => {
     'workos.example.test',
     'ftp://workos.example.test',
     'https://workos.example.test/?a=b',
+    'https://workos.example.test/?',
+    'https://workos.example.test/#',
     'https://u:p@workos.example.test',
   ])('refuses %s before binding', async (value) => {
-    await expect(createEmulator({ port: 0, publicUrl: value })).rejects.toThrow(`Invalid publicUrl: ${value}`);
+    await expect(createEmulator({ port: 0, publicUrl: value })).rejects.toThrow(/^Invalid publicUrl: must /);
   });
 
   it('keeps a path prefix', () => {
     expect(normalizePublicUrl('https://example.test/workos//', 'x')).toBe('https://example.test/workos');
+  });
+
+  it('keeps a double-slash path on the public origin', () => {
+    const href = publicPath(`${PUBLIC}//workos`, '/reset-password');
+    expect(new URL(href, PUBLIC).href).toBe(`${PUBLIC}//workos/reset-password`);
   });
 });
 
@@ -157,10 +189,13 @@ describe('--public-url / WORKOS_EMULATE_PUBLIC_URL', () => {
   it('exits naming the flag or the variable a bad value came from', async () => {
     const flag = await runCli(['--public-url', 'not a url']);
     expect(flag.exitCode).toBe(1);
-    expect(flag.stderr).toContain('Invalid --public-url: not a url');
+    expect(flag.stderr).toContain('Invalid --public-url: must be an absolute http or https URL');
+    expect(flag.stderr).not.toContain('not a url');
 
-    const env = await runCli([], { WORKOS_EMULATE_PUBLIC_URL: 'ftp://example.test' });
+    const value = 'https://user:fixture-password@example.test';
+    const env = await runCli([], { WORKOS_EMULATE_PUBLIC_URL: value });
     expect(env.exitCode).toBe(1);
-    expect(env.stderr).toContain('Invalid WORKOS_EMULATE_PUBLIC_URL: ftp://example.test');
+    expect(env.stderr).toContain('Invalid WORKOS_EMULATE_PUBLIC_URL: must not carry a query, fragment or credentials');
+    expect(env.stderr).not.toContain('fixture-password');
   }, 20000);
 });

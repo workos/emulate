@@ -582,9 +582,9 @@ redirects, so one browser test runs against either:
   the page with the reason (HTTP 400) and leave the link usable. An unknown, used or expired link
   gets a page saying so (HTTP 404 or 400) and no form.
 - The sign-in page after the reset is the one the reset was requested from, with its authorize
-  parameters. The link itself carries only the token, so a reset created through the API, which
-  has no sign-in behind it, ends on `/user_management/authorize/reset-password?message=password_updated`
-  instead, showing the same message.
+  parameters. If the reset came from the API or the original Connect authorization has expired,
+  `/user_management/authorize/reset-password?message=password_updated` shows the same message
+  on its own.
 - The link has hosted AuthKit's shape, `<base>/reset-password?token=…`, at the root as on the
   AuthKit domain. `GET /user_management/password_reset/confirm?token=…`, where links minted by
   earlier versions point, serves the same page; `POST` there is still only the JSON API.

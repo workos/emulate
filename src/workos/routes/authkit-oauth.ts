@@ -51,30 +51,30 @@ export function authkitOauthRoutes(ctx: RouteContext): void {
    * than a missing key, so an absent field is the honest answer until the endpoint exists.
    *
    * Built the way the per-client OIDC document in `sso.ts` is, and for the same reasons: endpoint
-   * URLs come from the origin the caller reached the emulator on (over host.docker.internal or a
-   * LAN address a base-URL document would advertise a host that caller cannot reach), while
+   * URLs use the public URL when configured, otherwise the origin the caller reached the emulator
+   * on (such as host.docker.internal or a LAN address), while
    * `issuer` is the configured bare issuer, because it has to equal the `iss` the emulator mints.
    * That is the whole point of the pair: a client compares the two.
    *
    * There is deliberately no path-inserted form (RFC 8414 §3, `/.well-known/…/{path}`). It serves
-   * an issuer that has a path component, and this issuer, like production's, has none.
+   * an issuer that has a path component; a reverse proxy should map it when required by a client.
    */
-  const discoveryBase = (origin: string) => ({
+  const discoveryBase = (endpointBase: string) => ({
     issuer: jwt.issuer,
-    authorization_endpoint: `${origin}/oauth2/authorize`,
-    jwks_uri: `${origin}/oauth2/jwks`,
+    authorization_endpoint: `${endpointBase}/oauth2/authorize`,
+    jwks_uri: `${endpointBase}/oauth2/jwks`,
     response_types_supported: ['code'],
     scopes_supported: [...AUTHKIT_OAUTH_SCOPES],
-    token_endpoint: `${origin}/oauth2/token`,
+    token_endpoint: `${endpointBase}/oauth2/token`,
   });
 
   app.get('/.well-known/oauth-authorization-server', (c) => {
-    const origin = new URL(c.req.url).origin;
+    const endpointBase = ctx.publicUrl ?? new URL(c.req.url).origin;
     return c.json({
-      ...discoveryBase(origin),
+      ...discoveryBase(endpointBase),
       code_challenge_methods_supported: [...AUTHKIT_CODE_CHALLENGE_METHODS],
       grant_types_supported: ['authorization_code', 'refresh_token'],
-      registration_endpoint: `${origin}/oauth2/register`,
+      registration_endpoint: `${endpointBase}/oauth2/register`,
       response_modes_supported: ['query'],
       token_endpoint_auth_methods_supported: [...AUTHKIT_TOKEN_ENDPOINT_AUTH_METHODS],
     });
@@ -86,9 +86,9 @@ export function authkitOauthRoutes(ctx: RouteContext): void {
   // clients need them. The emulator signs RS256 with one subject per user, and `/oauth2/token`
   // issues an `id_token` at code exchange when `openid` is granted.
   app.get('/.well-known/openid-configuration', (c) => {
-    const origin = new URL(c.req.url).origin;
+    const endpointBase = ctx.publicUrl ?? new URL(c.req.url).origin;
     return c.json({
-      ...discoveryBase(origin),
+      ...discoveryBase(endpointBase),
       grant_types_supported: ['authorization_code', 'client_credentials', 'refresh_token'],
       id_token_signing_alg_values_supported: ['RS256'],
       subject_types_supported: ['public'],
