@@ -6,6 +6,7 @@ import { describe, it, expect, afterEach } from 'bun:test';
 import { createEmulator, type Emulator } from './index.js';
 import { runCli, withCli } from './cli.test-utils.js';
 import { normalizePublicUrl, publicPath } from './public-url.js';
+import { getWorkOSStore } from './workos/store.js';
 
 const PUBLIC = 'https://workos.example.test';
 
@@ -54,6 +55,15 @@ describe('publicUrl', () => {
 
     const device = await json(await post('/user_management/authorize/device', { client_id: 'client_public' }));
     expect(device.verification_uri).toBe(`${PUBLIC}/user_management/authorize/device/verify`);
+
+    const portal = await json(await post('/portal/generate_link', { intent: 'sso', organization: 'org_01PUBLICURL' }));
+    expect(portal.link).toBe(`${PUBLIC}/portal/sso/org_01PUBLICURL`);
+
+    // No response contains the setup link of an IT contact. The test gets it from the store.
+    const contact = await json(await post('/organizations/org_01PUBLICURL/it_contacts', { email: 'it@example.com' }));
+    await post(`/organizations/org_01PUBLICURL/it_contacts/${contact.id}/invite`, { intents: ['sso'] });
+    const invited = getWorkOSStore(emulator.store).itContacts.get(contact.id);
+    expect(invited?.invite_setup_link).toBe(`${PUBLIC}/portal/setup/${contact.id}`);
   });
 
   it('survives reset(): links minted after it still use the public URL', async () => {

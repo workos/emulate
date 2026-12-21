@@ -272,6 +272,7 @@ Programmatically, `createEmulator({ publicUrl: 'https://workos.dev.example.test'
 | Without `--public-url`                      | With it                                                                                     |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------- |
 | Links start with `http://localhost:<port>`  | Links start with the public URL                                                             |
+| The portal `link` uses the request origin   | The portal `link` uses the public URL                                                       |
 | `iss` defaults to `http://localhost:<port>` | `iss` defaults to the public URL, as production's is its public host; `--issuer` still wins |
 | The startup JSON has `url`                  | The startup JSON has `url` (still the bound URL) and `publicUrl`                            |
 
