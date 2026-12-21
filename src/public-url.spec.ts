@@ -97,14 +97,16 @@ describe('publicUrl', () => {
     },
   );
 
-  it('refuses credentials without printing them', async () => {
-    const error = await createEmulator({ port: 0, publicUrl: 'https://admin:hunter2@workos.example.test' }).catch(
-      (caught: unknown) => caught,
-    );
+  it.each([
+    ['https://admin:hunter2@workos.example.test', 'https://***@workos.example.test'],
+    ['https://admin:hunter 2@workos.example.test', 'https://***@workos.example.test'],
+    ['admin:hunter2@workos.example.test', '***@workos.example.test'],
+  ])('refuses %s without printing the credentials', async (value, shown) => {
+    const error = await createEmulator({ port: 0, publicUrl: value }).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(Error);
     const { message } = error as Error;
-    expect(message).toContain('Invalid publicUrl: https://***@workos.example.test/');
-    expect(message).not.toContain('hunter2');
+    expect(message).toContain(`Invalid publicUrl: ${shown} `);
+    expect(message).not.toContain('hunter');
     expect(message).not.toContain('admin');
   });
 

@@ -9,13 +9,15 @@ export function normalizePublicUrl(value: string, source: string): string {
   try {
     url = new URL(value);
   } catch {
-    throw new Error(`Invalid ${source}: ${value} (must be an absolute http or https URL)`);
+    throw new Error(`Invalid ${source}: ${withoutCredentials(value)} (must be an absolute http or https URL)`);
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new Error(`Invalid ${source}: ${withoutCredentials(url)} (must be an absolute http or https URL)`);
+    throw new Error(`Invalid ${source}: ${withoutCredentials(value)} (must be an absolute http or https URL)`);
   }
   if (url.search || url.hash || url.username || url.password) {
-    throw new Error(`Invalid ${source}: ${withoutCredentials(url)} (must not carry a query, fragment or credentials)`);
+    throw new Error(
+      `Invalid ${source}: ${withoutCredentials(value)} (must not carry a query, fragment or credentials)`,
+    );
   }
   return `${url.origin}${url.pathname}`.replace(/\/+$/, '');
 }
@@ -29,11 +31,13 @@ export function publicPath(baseUrl: string, path: string): string {
   return `${new URL(baseUrl).pathname.replace(/\/+$/, '')}${path}`;
 }
 
-/** `url` for an error message, with its user name and password replaced, so stderr never shows them. */
-function withoutCredentials(url: URL): string {
-  if (!url.username && !url.password) return url.href;
-  const shown = new URL(url.href);
-  shown.username = '***';
-  shown.password = '';
-  return shown.href;
+/**
+ * `value` for an error message, with anything before an `@` in its authority replaced, so stderr
+ * never shows a user name or password. It works on the raw string, so it also covers a value that
+ * `URL` cannot parse and one without `//` (`user:pass@host` parses with `user:` as its scheme).
+ */
+function withoutCredentials(value: string): string {
+  return value.replace(/^([a-z][a-z\d+.-]*:)?(\/\/)?[^/?#@]*@/i, (_match, scheme = '', slashes = '') =>
+    slashes ? `${scheme}${slashes}***@` : '***@',
+  );
 }
