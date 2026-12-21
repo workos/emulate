@@ -317,6 +317,28 @@ describe('User routes', () => {
       expect((await signIn('rehashed@test.com', 'correct horse battery staple')).status).toBe(400);
     });
 
+    it('removes the password resets of the user when the password changes, as production does', async () => {
+      const user = await json(await create({ email: 'reset-then-set@test.com' }));
+      const requestReset = async () =>
+        json(
+          await req('/user_management/password_reset', { method: 'POST', body: JSON.stringify({ email: user.email }) }),
+        );
+      const statusOf = async (reset: { id: string }) =>
+        (await req(`/user_management/password_reset/${reset.id}`)).status;
+
+      // An update that does not set a password keeps the reset.
+      const first = await requestReset();
+      await update(user.id, { first_name: 'Still' });
+      expect(await statusOf(first)).toBe(200);
+
+      await update(user.id, { password: 'correct horse battery staple' });
+      expect(await statusOf(first)).toBe(404);
+
+      const second = await requestReset();
+      await update(user.id, { password_hash: BCRYPT_HASH, password_hash_type: 'bcrypt' });
+      expect(await statusOf(second)).toBe(404);
+    });
+
     it('accepts every bcrypt prefix and does not apply the password policy to the hash', async () => {
       // `test123` fails the policy as a plain password; its hash is imported as it is.
       for (const prefix of ['$2a$', '$2b$', '$2y$']) {
