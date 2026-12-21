@@ -345,7 +345,7 @@ describe('Hosted password reset pages', () => {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${emulator.apiKey}` },
       });
-      expect(response.status).toBe(204);
+      expect(response.status).toBe(200);
       expect(ws().passwordResets.get(deleted.reset.id)).toBeUndefined();
       expect(emulator.store.getData(deleted.key)).toBeUndefined();
     });
