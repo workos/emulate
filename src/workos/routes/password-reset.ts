@@ -11,7 +11,7 @@ import { getWorkOSStore, type WorkOSStore } from '../store.js';
 import {
   formatPasswordReset,
   formatUser,
-  generateVerificationToken,
+  generatePasswordResetToken,
   hashPassword,
   expiresIn,
   isExpired,
@@ -304,7 +304,7 @@ const EXPIRED_LINK_PAGE = renderMessagePage({
  */
 export function createPasswordReset(ctx: RouteContext, user: WorkOSUser): WorkOSPasswordReset {
   const ws = getWorkOSStore(ctx.store);
-  const token = generateVerificationToken();
+  const token = generatePasswordResetToken();
   // Production keeps one reset token for each user (`setPasswordResetToken` in
   // userland-users-creator-updater.ts), so a new reset replaces the earlier one.
   ws.passwordResets.deleteBy('user_id', user.id);

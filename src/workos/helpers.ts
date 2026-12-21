@@ -2237,6 +2237,14 @@ export function generateWebhookSecret(): string {
   return Array.from({ length: 25 }, () => BASE62[randomInt(BASE62.length)]).join('');
 }
 
+/**
+ * A password reset token shaped like production's: 25 base62 characters
+ * (`setPasswordResetToken`, `generateToken('base62', 25)`).
+ */
+export function generatePasswordResetToken(): string {
+  return Array.from({ length: 25 }, () => BASE62[randomInt(BASE62.length)]).join('');
+}
+
 export function formatAgentBlueprint(b: WorkOSAgentBlueprint): Record<string, unknown> {
   return {
     object: 'agent_blueprint',

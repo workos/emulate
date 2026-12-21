@@ -82,7 +82,8 @@ describe('Password reset routes', () => {
     expect(reset.id).toMatch(/^password_reset_/);
     expect(reset.user_id).toBe(user.id);
     expect(reset.email).toBe('reset@test.com');
-    expect(reset.password_reset_token).toMatch(/^[0-9a-f]{32}$/);
+    // The shape of production's token: `generateToken('base62', 25)`.
+    expect(reset.password_reset_token).toMatch(/^[0-9A-Za-z]{25}$/);
     // The link points at the emulator (the test server's base URL) and carries the token under
     // the `token` query parameter the confirm endpoint documents.
     expect(reset.password_reset_url).toBe(`http://localhost:0/reset-password?token=${reset.password_reset_token}`);
