@@ -74,7 +74,7 @@ const MESSAGE_TITLES = new Map([
   ['password_updated', 'Password updated'],
 ]);
 
-export function passwordResetRoutes(ctx: RouteContext): void {
+export function passwordResetRoutes(ctx: RouteContext, eventBus: EventBus): void {
   const { app, store } = ctx;
   const ws = getWorkOSStore(store);
   const interactive = () => store.getData<boolean>(STORE_KEYS.interactiveAuth) === true;
@@ -132,7 +132,7 @@ export function passwordResetRoutes(ctx: RouteContext): void {
     // Read before the confirm, which drops it along with the reset.
     const signIn = pr ? store.getData<string>(`${STORE_KEY_PREFIXES.passwordResetSignIn}${pr.id}`) : undefined;
     try {
-      confirmPasswordReset(ctx, resetToken, chosen);
+      confirmPasswordReset(ctx, resetToken, chosen, eventBus);
     } catch (error) {
       if (!(error instanceof WorkOSApiError)) throw error;
       const items = error.errors ?? [];
@@ -229,7 +229,7 @@ export function passwordResetRoutes(ctx: RouteContext): void {
       throw new WorkOSApiError(400, 'new_password is required', 'invalid_request');
     }
 
-    return c.json({ user: confirmPasswordReset(ctx, token, newPassword) });
+    return c.json({ user: confirmPasswordReset(ctx, token, newPassword, eventBus) });
   });
 }
 
@@ -301,7 +301,12 @@ export function createPasswordReset(ctx: RouteContext, user: WorkOSUser): WorkOS
  * checks, the session revocation and the `password_reset.succeeded` event are the same for both.
  * Returns the user as production serializes it in the confirm response.
  */
-export function confirmPasswordReset(ctx: RouteContext, token: string, newPassword: string): Record<string, unknown> {
+function confirmPasswordReset(
+  ctx: RouteContext,
+  token: string,
+  newPassword: string,
+  eventBus: EventBus,
+): Record<string, unknown> {
   const { store } = ctx;
   const ws = getWorkOSStore(store);
 
@@ -349,8 +354,7 @@ export function confirmPasswordReset(ctx: RouteContext, token: string, newPasswo
   store.deleteData(`${STORE_KEY_PREFIXES.passwordResetSignIn}${pr.id}`);
 
   // Manual emit: the spec event fires on confirmation, not on a collection insert
-  const eventBus = store.getData<EventBus>(STORE_KEYS.eventBus);
-  eventBus?.emit({ event: EVENTS.passwordResetSucceeded, data: formatPasswordReset(pr) });
+  eventBus.emit({ event: EVENTS.passwordResetSucceeded, data: formatPasswordReset(pr) });
 
   return userBeforeReset;
 }

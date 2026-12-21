@@ -609,6 +609,44 @@ describe('Hosted password reset pages behind a public URL with a path', () => {
   });
 });
 
+it('still emits password_reset.succeeded after emulator.reset()', async () => {
+  const email = 'reset-after-clearing@example.com';
+  const emulator = await createEmulator({
+    port: 0,
+    interactiveAuth: true,
+    seed: { users: [{ email }] },
+  });
+  try {
+    emulator.reset();
+    const request = await fetch(`${emulator.url}/user_management/authorize/reset-password`, {
+      method: 'POST',
+      body: new URLSearchParams({ email }),
+      redirect: 'manual',
+    });
+    expect(request.status).toBe(302);
+    const ws = getWorkOSStore(emulator.store);
+    const reset = ws.passwordResets.all()[0];
+    const confirm = await fetch(`${emulator.url}/user_management/authorize/password_reset`, {
+      method: 'POST',
+      body: new URLSearchParams({
+        token: reset.password_reset_token,
+        new_password: NEW_PASSWORD,
+        password_match: NEW_PASSWORD,
+      }),
+      redirect: 'manual',
+    });
+    expect(confirm.status).toBe(302);
+    expect(
+      ws.events
+        .all()
+        .filter((event) => event.event.startsWith('password_reset.'))
+        .map((event) => event.event),
+    ).toEqual(['password_reset.created', 'password_reset.succeeded']);
+  } finally {
+    await emulator.close();
+  }
+});
+
 describe('Hosted password reset pages outside interactive mode', () => {
   let emulator: Emulator;
 

@@ -1262,7 +1262,6 @@ export const workosPlugin: ServicePlugin = {
     groupRoutes(ctx);
     userRoutes(ctx);
     emailVerificationRoutes(ctx);
-    passwordResetRoutes(ctx);
     magicAuthRoutes(ctx);
     authFactorRoutes(ctx);
     sessionRoutes(ctx);
@@ -1309,6 +1308,7 @@ export const workosPlugin: ServicePlugin = {
       debugMode: webhookDebugMode,
     });
     ctx.store.setData(STORE_KEYS.eventBus, eventBus);
+    passwordResetRoutes(ctx, eventBus);
     const ws = getWorkOSStore(ctx.store);
 
     ws.users.setHooks({
