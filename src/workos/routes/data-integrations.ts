@@ -23,6 +23,7 @@ import {
   vendAccessToken,
 } from '../helpers.js';
 import { renderConnectPage, renderDeviceVerifyPage } from '../login-page.js';
+import { publicPath } from '../../public-url.js';
 import type {
   ConnectionOwner,
   WorkOSConnectedAccount,
@@ -271,7 +272,7 @@ export function dataIntegrationRoutes(ctx: RouteContext): void {
           slug: authorization.slug,
           email: ws.users.get(authorization.user_id)!.email,
           organizationName: organization?.name,
-          formAction: new URL(c.req.url).pathname,
+          formAction: publicPath(ctx.baseUrl, new URL(c.req.url).pathname),
         }),
       );
     }
