@@ -64,6 +64,7 @@ import { DEFAULT_AGENT_SESSION_SETTINGS, revokeAgentSessionsForUserSession } fro
 import {
   generateVerificationToken,
   hashPassword,
+  importedPasswordHash,
   invitationExpiresIn,
   INVITATION_DEFAULT_EXPIRY_DAYS,
   formatUser,
@@ -194,6 +195,12 @@ export interface WorkOSSeedUser {
   first_name?: string;
   last_name?: string;
   password?: string;
+  /**
+   * A password hash imported from another system, as `POST /user_management/users` accepts it,
+   * with `password_hash_type`. Only `bcrypt` is supported. Mutually exclusive with `password`.
+   */
+  password_hash?: string;
+  password_hash_type?: string;
   email_verified?: boolean;
   external_id?: string;
   metadata?: Record<string, string>;
@@ -624,7 +631,8 @@ export function seedFromConfig(store: Store, _baseUrl: string, config: WorkOSSee
         external_id: userConfig.external_id ?? null,
         metadata: userConfig.metadata ?? {},
         locale: null,
-        password_hash: userConfig.password ? hashPassword(userConfig.password) : null,
+        password_hash:
+          importedPasswordHash({ ...userConfig }) ?? (userConfig.password ? hashPassword(userConfig.password) : null),
         impersonator: userConfig.impersonator ?? null,
         oauth_provider: userConfig.oauth_provider ?? null,
       });
@@ -1309,12 +1317,11 @@ export const workosPlugin: ServicePlugin = {
 
     // Set up event bus with collection hooks (Option A from spec)
     // Store on ctx.store for route-level access (hybrid Option A+B for action events)
-    // Check for webhook retry config in store data (set by emulator options)
-    const webhookRetryConfig = ctx.store.getData<any>('webhookRetryConfig');
+    // The retry config is not passed here: createEmulator stores it after this runs, so the bus
+    // reads it at each delivery.
     const webhookDebugMode = ctx.store.getData<boolean>('webhookDebugMode') ?? false;
 
     const eventBus = new EventBus(ctx.store, {
-      retryConfig: webhookRetryConfig,
       debugMode: webhookDebugMode,
     });
     ctx.store.setData(STORE_KEYS.eventBus, eventBus);

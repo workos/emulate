@@ -46,6 +46,7 @@
     "@zxcvbn-ts/core": "^2.1.0",
     "@zxcvbn-ts/language-common": "^2.0.1",
     "@zxcvbn-ts/language-en": "^2.1.0",
+    "bcryptjs": "^3.0.3",
     "chalk": "^5.6.2",
     "hono": "^4",
     "semver": "^7.7.4",

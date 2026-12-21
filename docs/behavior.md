@@ -64,6 +64,29 @@ The email-change confirm and send endpoints and the waitlist endpoints are not i
 
 A password reset token lasts 15 minutes. Confirming one sets the password, signs the user out of every session (each emits `session.revoked`), and verifies the email, as production does; a token the emulator never issued is a `404 password_reset_token_not_found`. The `password_reset_url` has the shape hosted AuthKit emails, `{base}/reset-password?token=…`; production builds it from the AuthKit domain or from the password reset URL set in the dashboard, which the emulator has no counterpart for. Under `--interactive`, a browser opening it gets a hosted reset page that runs the same checks; see [Resetting a password](testing.md#resetting-a-password). Without interactive mode, the legacy `GET /user_management/password_reset/confirm` path requires an API key like any other password-reset lookup.
 
+### Imported password hashes
+
+`POST /user_management/users` and `PUT /user_management/users/{id}` accept `password_hash` with
+`password_hash_type`, as production does, so a user migrated from another system signs in with the
+password it already had, through the `password` grant and the interactive password page alike. The
+emulator verifies `bcrypt` (`$2$`, `$2a$`, `$2b$`, `$2y$`). The password policy above does not apply:
+a hash cannot be measured for strength.
+
+The emulator accepts a bcrypt cost from 04 to 12 only. Production also accepts higher costs, but the
+emulator checks a password on its single thread, and at cost 14 one sign-in takes about 2 seconds
+(7 seconds at 16) while every other request waits. Rehash a fixture at cost 12 or lower.
+
+| Request                                                                                      | Status | Code / field                                    |
+| -------------------------------------------------------------------------------------------- | ------ | ----------------------------------------------- |
+| `password` with `password_hash`                                                              | 400    | `password_and_password_hash_provided`           |
+| `password` with `password_hash_type`                                                         | 400    | `password_and_password_hash_type_provided`      |
+| `password_salt_position` without `password_hash`                                             | 400    | `password_salt_position_requires_password_hash` |
+| `bcrypt` with a value that is not a bcrypt hash                                              | 400    | `invalid_password_hash`                         |
+| `bcrypt` with a cost above 12 (production accepts it)                                        | 400    | `invalid_password_hash` (emulator-only refusal) |
+| `password_salt_position` with a `bcrypt` hash                                                | 422    | `password_salt_position`                        |
+| `password_hash` or `password_hash_type` alone, or a type outside the spec's list             | 422    | `password_hash` / `password_hash_type`          |
+| `firebase-scrypt`, `ssha`, `ssha256`, `scrypt`, `pbkdf2`, `argon2` (production accepts them) | 422    | `password_hash_type` (emulator-only refusal)    |
+
 ## Authentication
 
 The grants at `POST /user_management/authenticate` and `POST /oauth2/token` are hand-written rather
@@ -536,8 +559,10 @@ generated signing secret (returned on every read). One emulator-only relaxation:
 URL is accepted for a loopback host (`localhost`, `127.0.0.0/8`, `::1`), so a local receiver can be
 registered over the API. Seed an endpoint to point it at any other `http://` receiver, pin its
 `secret`, or subscribe it to every event with an empty `events` list. Delivery is fire-and-forget
-with a 5s timeout and no retries. Endpoints registered in a seed file do not receive events from
-that same seed file.
+with a 5s timeout. Production retries a failed delivery with exponential backoff for about three
+days; the emulator retries 3 times, 1 s doubling to 10 s, unless `--webhook-max-retries` and
+`--webhook-max-retry-delay-ms` say otherwise (see [testing.md](testing.md#caveats)). Endpoints
+registered in a seed file do not receive events from that same seed file.
 
 ## Events
 
