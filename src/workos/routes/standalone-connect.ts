@@ -1,5 +1,12 @@
 import { type RouteContext, WorkOSApiError, generateId, parseJsonBody, validationError } from '../../core/index.js';
-import { assertAllowedRedirectUri, expiresIn, findUserByEmail, isEmailShaped, isExpired } from '../helpers.js';
+import {
+  assertAllowedRedirectUri,
+  emailsMatch,
+  expiresIn,
+  findUserByEmail,
+  isEmailShaped,
+  isExpired,
+} from '../helpers.js';
 import { getWorkOSStore } from '../store.js';
 import type { WorkOSUser } from '../entities.js';
 
@@ -73,6 +80,8 @@ export function standaloneConnectRoutes(ctx: RouteContext): void {
     if (emailOwner && emailOwner.id !== existing?.id) {
       throw new WorkOSApiError(400, 'Email belongs to another user', 'email_not_available');
     }
+    // An email change clears the password resets, as for PUT /user_management/users/{id}.
+    if (existing && !emailsMatch(existing.email, email)) ws.passwordResets.deleteBy('user_id', existing.id);
     // Collection hooks emit user.created/user.updated; omitted profile fields survive an update.
     const user = existing
       ? ws.users.update(existing.id, { ...profile, email, email_verified: true })!

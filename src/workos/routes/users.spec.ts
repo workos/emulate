@@ -566,6 +566,38 @@ describe('User routes', () => {
       expect(same.status).toBe(200);
       expect((await json(same)).email).toBe('mine@test.com');
     });
+
+    it('removes the password resets of the user, as production clears the reset token', async () => {
+      const user = await json(
+        await req('/user_management/users', {
+          method: 'POST',
+          body: JSON.stringify({ email: 'former@test.com', email_verified: true }),
+        }),
+      );
+      const reset = await json(
+        await req('/user_management/password_reset', {
+          method: 'POST',
+          body: JSON.stringify({ email: 'former@test.com' }),
+        }),
+      );
+      const changeEmail = (email: string) =>
+        req(`/user_management/users/${user.id}`, { method: 'PUT', body: JSON.stringify({ email }) });
+
+      // The same address in a different case is not a change, and the reset stays.
+      await changeEmail('FORMER@test.com');
+      expect((await req(`/user_management/password_reset/${reset.id}`)).status).toBe(200);
+
+      await changeEmail('replacement@test.com');
+      expect((await req(`/user_management/password_reset/${reset.id}`)).status).toBe(404);
+      const confirm = await req('/user_management/password_reset/confirm', {
+        method: 'POST',
+        body: JSON.stringify({ token: reset.password_reset_token, new_password: 'correct horse battery staple' }),
+      });
+      expect(confirm.status).toBe(404);
+      expect((await json(confirm)).code).toBe('password_reset_token_not_found');
+      // The old link did not verify the new address.
+      expect((await json(await req(`/user_management/users/${user.id}`))).email_verified).toBe(false);
+    });
   });
 
   it('deletes a user', async () => {
