@@ -771,11 +771,11 @@ describe('Interactive Auth Mode with the password step', () => {
 
     // A newer code, sent the way an app would: it retires the page's.
     const userId = ws.users.findOneBy('email', 'resent@example.com')!.id;
-    const sent = await fetch(`${emulator.url}/user_management/users/${userId}/email_verification/send`, {
+    await fetch(`${emulator.url}/user_management/users/${userId}/email_verification/send`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${emulator.apiKey}` },
     });
-    const newer = (await sent.json()) as { id: string };
+    const newer = ws.emailVerifications.findBy('user_id', userId).at(-1)!;
     ws.emailVerifications.update(newer.id, { code: '222222' });
 
     const stale = await submit({ email: 'resent@example.com', pending_authentication_token: token, code: '111111' });

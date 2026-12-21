@@ -276,6 +276,8 @@ A Magic Auth code, an email verification code, and an MFA challenge are one auth
 
 Messages name the email for Magic Auth and email verification (`One-time code for 'bob@example.com' has expired.`) and the challenge id for MFA, as production's do. Each failure emits the matching `authentication.*_failed` event with the same `error.code`.
 
+`POST /user_management/users/{id}/email_verification/send` answers `200` with the spec's `{ "user": … }` envelope and nothing else, as production does, and the `sendVerificationEmail` of the SDKs unwraps it. A user whose email is verified gets `400 email_already_verified` and no code. The code is not in the response. An application gets it with the id from the `email_verification.created` event: `GET /user_management/email_verification/{id}` returns the code.
+
 `POST /user_management/users/{id}/email_verification/confirm` applies the same rules under its own codes — `email_verification_code_incorrect`, `email_verification_code_expired`, `email_verification_code_previously_used`, `email_verification_too_many_attempts` — and reports `email_previously_verified` only once a fresh code has passed for a mailbox already verified. Its response is the spec's `{ "user": … }` envelope, which the SDKs' `verifyEmail` unwraps.
 
 `POST /auth/challenges/{id}/verify` (the SDKs' `verifyChallenge`) answers a wrong code with `201 { "challenge": …, "valid": false }` — the verification ran and said no — and keeps its errors for a challenge that cannot be verified at all: `422 authentication_challenge_expired`, `422 authentication_challenge_previously_verified`, and `400 one_time_code_too_many_attempts`.

@@ -720,8 +720,12 @@ describe('Email Verification', () => {
 
   const createUnverified = async (email: string) =>
     json(await req('/user_management/users', { method: 'POST', body: JSON.stringify({ email }) }));
-  const send = async (userId: string) =>
-    json(await req(`/user_management/users/${userId}/email_verification/send`, { method: 'POST' }));
+  /** Send a code and return its record. The response has no code, as in production. */
+  const send = async (userId: string) => {
+    const res = await req(`/user_management/users/${userId}/email_verification/send`, { method: 'POST' });
+    expect(res.status).toBe(200);
+    return getWorkOSStore(store).emailVerifications.findBy('user_id', userId).at(-1)!;
+  };
   const confirm = (userId: string, code: string) =>
     req(`/user_management/users/${userId}/email_verification/confirm`, {
       method: 'POST',
@@ -732,7 +736,16 @@ describe('Email Verification', () => {
     const user = await createUnverified('verify@test.com');
     expect(user.email_verified).toBe(false);
 
-    const ev = await send(user.id);
+    // Issue #239: production answers 200 with the user and nothing else. The SDK reads
+    // `data.user`, and without it the SDK threw a TypeError after the emulator made the code.
+    const sent = await req(`/user_management/users/${user.id}/email_verification/send`, { method: 'POST' });
+    expect(sent.status).toBe(200);
+    expect(await json(sent)).toEqual({ user });
+
+    // An application gets the code as it does in production: the event has the id, and the
+    // email verification route returns the code.
+    const [created] = getWorkOSStore(store).events.findBy('event', 'email_verification.created');
+    const ev = await json(await req(`/user_management/email_verification/${created.data.id}`));
     expect(ev.code).toMatch(/^\d{6}$/);
     expect(ev).not.toHaveProperty('attempts');
     expect(ev).not.toHaveProperty('verified_at');
@@ -753,9 +766,7 @@ describe('Email Verification', () => {
     const user = await json(
       await req('/user_management/users', { method: 'POST', body: JSON.stringify({ email: 'old@test.com' }) }),
     );
-    const stale = await json(
-      await req(`/user_management/users/${user.id}/email_verification/send`, { method: 'POST' }),
-    );
+    const stale = await send(user.id);
     await req(`/user_management/users/${user.id}`, { method: 'PUT', body: JSON.stringify({ email: 'new@test.com' }) });
 
     const res = await req(`/user_management/users/${user.id}/email_verification/confirm`, {
@@ -765,9 +776,7 @@ describe('Email Verification', () => {
     expect(res.status).toBe(404);
     expect((await json(await req(`/user_management/users/${user.id}`))).email_verified).toBe(false);
 
-    const fresh = await json(
-      await req(`/user_management/users/${user.id}/email_verification/send`, { method: 'POST' }),
-    );
+    const fresh = await send(user.id);
     expect(fresh.email).toBe('new@test.com');
     const confirmed = await json(
       await req(`/user_management/users/${user.id}/email_verification/confirm`, {
@@ -776,6 +785,30 @@ describe('Email Verification', () => {
       }),
     );
     expect(confirmed.user.email_verified).toBe(true);
+  });
+
+  it('refuses a verified mailbox with email_already_verified, as production does, and makes no code', async () => {
+    const user = await json(
+      await req('/user_management/users', {
+        method: 'POST',
+        body: JSON.stringify({ email: 'done@test.com', email_verified: true }),
+      }),
+    );
+    const res = await req(`/user_management/users/${user.id}/email_verification/send`, { method: 'POST' });
+    expect(res.status).toBe(400);
+    expect(await json(res)).toEqual({
+      code: 'email_already_verified',
+      message: "User email address 'done@test.com' has already been verified.",
+    });
+    expect(getWorkOSStore(store).emailVerifications.findBy('user_id', user.id)).toHaveLength(0);
+  });
+
+  it('sends through the SDK', async () => {
+    const workos = sdkClient(app, 'sk_test_users');
+    const user = await createUnverified('sdk-send@test.com');
+    const { user: sentTo } = await workos.userManagement.sendVerificationEmail({ userId: user.id });
+    expect(sentTo.id).toBe(user.id);
+    expect(sentTo.email).toBe('sdk-send@test.com');
   });
 
   it('confirms through the SDK', async () => {
@@ -832,11 +865,11 @@ describe('Email Verification', () => {
 
   it('reports a verified mailbox as email_previously_verified once a fresh code passes', async () => {
     const user = await createUnverified('again@test.com');
-    expect((await confirm(user.id, (await send(user.id)).code)).status).toBe(200);
-
-    // A new code for a mailbox already verified: the code is checked first, and a wrong one is
-    // still simply incorrect.
+    // The code is sent before the mailbox is verified: production refuses a send to a verified one.
     const ev = await send(user.id);
+    await req(`/user_management/users/${user.id}`, { method: 'PUT', body: JSON.stringify({ email_verified: true }) });
+
+    // The code is checked first, and a wrong one is still simply incorrect.
     expect((await json(await confirm(user.id, '000000'))).code).toBe('email_verification_code_incorrect');
     const res = await confirm(user.id, ev.code);
     expect(res.status).toBe(400);

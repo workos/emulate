@@ -347,9 +347,8 @@ describe('Auth routes', () => {
 
     it('requires the pending token, and does not take a user_id in its place', async () => {
       const user = await createUser('by-id@test.com', { email_verified: false });
-      const verification = await json(
-        await req(`/user_management/users/${user.id}/email_verification/send`, { method: 'POST' }),
-      );
+      await req(`/user_management/users/${user.id}/email_verification/send`, { method: 'POST' });
+      const verification = getWorkOSStore(store).emailVerifications.findBy('user_id', user.id).at(-1)!;
 
       const missing = await post({
         client_id: 'client_test',
@@ -443,10 +442,13 @@ describe('Auth routes', () => {
         pending_authentication_token: token,
         code,
       });
-    const sendCode = async (userId: string) =>
-      (await json(await req(`/user_management/users/${userId}/email_verification/send`, { method: 'POST' }))).code;
     const latestVerificationFor = (userId: string) =>
       getWorkOSStore(store).emailVerifications.findBy('user_id', userId).at(-1)!;
+    /** The response has no code, as in production, so the code comes from the store. */
+    const sendCode = async (userId: string) => {
+      await req(`/user_management/users/${userId}/email_verification/send`, { method: 'POST' });
+      return latestVerificationFor(userId).code;
+    };
     /** The token the password gate would have issued for the user, minted directly so a test can hold several. */
     let minted = 0;
     const gateTokenFor = (userId: string) => {
@@ -4807,10 +4809,10 @@ describe('authentication events (spec-named, spec-shaped)', () => {
       .events.all()
       .filter((e) => e.event === name);
 
-  async function registerUser(email: string, password: string) {
+  async function registerUser(email: string, password: string, emailVerified = true) {
     const res = await req('/user_management/users', {
       method: 'POST',
-      body: JSON.stringify({ email, password, email_verified: true }),
+      body: JSON.stringify({ email, password, email_verified: emailVerified }),
     });
     return json(res);
   }
@@ -4945,10 +4947,11 @@ describe('authentication events (spec-named, spec-shaped)', () => {
   });
 
   it('emits email_verification.created and email_verification_succeeded', async () => {
-    const user = await registerUser('evt-verify@test.com', 'correct-horse-battery');
+    // Unverified: production refuses to send a code to a verified mailbox.
+    const user = await registerUser('evt-verify@test.com', 'correct-horse-battery', false);
 
-    const sendRes = await req(`/user_management/users/${user.id}/email_verification/send`, { method: 'POST' });
-    const verification = await json(sendRes);
+    await req(`/user_management/users/${user.id}/email_verification/send`, { method: 'POST' });
+    const verification = getWorkOSStore(store).emailVerifications.findBy('user_id', user.id).at(-1)!;
 
     const [created] = eventsNamed('email_verification.created');
     expect(created).toBeDefined();
@@ -5069,10 +5072,10 @@ describe('authentication events (spec-named, spec-shaped)', () => {
   });
 
   it('email-verification session falls back to auth_method: unknown when the pending token records no mapped primary', async () => {
-    const user = await registerUser('evt-verify-session@test.com', 'correct-horse-battery');
+    const user = await registerUser('evt-verify-session@test.com', 'correct-horse-battery', false);
 
-    const sendRes = await req(`/user_management/users/${user.id}/email_verification/send`, { method: 'POST' });
-    const verification = await json(sendRes);
+    await req(`/user_management/users/${user.id}/email_verification/send`, { method: 'POST' });
+    const verification = getWorkOSStore(store).emailVerifications.findBy('user_id', user.id).at(-1)!;
 
     // Like the MFA case above: the gate is not a primary method, so a token recording only it
     // leaves the session on the valid 'unknown' rather than an out-of-enum value.
