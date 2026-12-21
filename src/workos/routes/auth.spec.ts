@@ -4181,6 +4181,38 @@ describe('AuthKit interactive auth', () => {
     expect(html).not.toContain('Pick an account');
   });
 
+  it('GET /user_management/authorize shows only the email field when the accounts are hidden', async () => {
+    const ws = getWorkOSStore(store);
+    seedUser(ws, 'alice@test.com', 'Alice Smith');
+    seedUser(ws, 'bob@test.com');
+    store.setData(STORE_KEYS.interactiveHideAccounts, true);
+
+    const res = await app.request('/user_management/authorize?redirect_uri=http://localhost:3000/callback');
+    const html = await res.text();
+
+    expect(res.status).toBe(200);
+    expect(html).not.toContain('<details');
+    expect(html).not.toContain('Pick an account');
+    expect(html).not.toContain('alice@test.com');
+    expect(html).not.toContain('Alice Smith');
+    expect(html).toContain('type="email"');
+  });
+
+  it('POST /user_management/authorize signs in a typed email when the accounts are hidden', async () => {
+    const ws = getWorkOSStore(store);
+    seedUser(ws, 'alice@test.com');
+    store.setData(STORE_KEYS.interactiveHideAccounts, true);
+
+    const res = await app.request('/user_management/authorize', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ redirect_uri: 'http://localhost:3000/callback', email: 'alice@test.com' }),
+    });
+
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toContain('code=');
+  });
+
   it('POST /user_management/authorize asks which organization when a user has several', async () => {
     const ws = getWorkOSStore(store);
     const user = seedUser(ws, 'multi@test.com');

@@ -247,7 +247,10 @@ All events are also queryable at `GET /events`. The `events` filter is required,
 
 ### Caveats
 
-- Delivery is fire-and-forget with a 5-second timeout and no retries — poll your receiver in tests rather than asserting immediately.
+- Delivery is fire-and-forget with a 5-second timeout — poll your receiver in tests rather than asserting immediately.
+- If the receiver does not return a 2xx response within the timeout, the emulator retries 3 times by default, waiting 1 s, 2 s and 4 s. Production retries with exponential backoff for about three days. To test a receiver that recovers later, set `--webhook-max-retries <n>` and `--webhook-max-retry-delay-ms <ms>`, the environment variables `WORKOS_EMULATE_WEBHOOK_MAX_RETRIES` and `WORKOS_EMULATE_WEBHOOK_MAX_RETRY_DELAY_MS`, or `webhookRetryConfig: { maxRetries, maxDelayMs }` in Node. Use `--webhook-max-retries 0` for a single attempt.
+- Deliveries run independently. A pending retry never holds up later events. Both `close()` and `reset()` cancel pending deliveries. After `close()`, no new deliveries start. After `reset()`, new events deliver as before.
+- The in-memory dead-letter queue keeps the last 100 deliveries that exhausted their retries. In Node, `emulator.getDeadLetterQueue()` returns a snapshot, oldest first, with `endpointId`, `endpointUrl`, `eventId`, `event` (the event name) and `error` (the last error message). Use `emulator.clearDeadLetterQueue()` to clear it without interrupting deliveries. Both `reset()` and `close()` also clear the queue.
 - Resources defined in a seed file record events (visible at `GET /events`) but are not delivered to webhook endpoints from the same seed file — endpoints are registered last, mirroring real WorkOS, where pre-existing data never replays. Register endpoints via the API if you want deliveries for setup data.
 - Seeding a directory user into a group emits `dsync.group.user_added`. Removing that membership emits `dsync.group.user_removed`. There is still no HTTP route to mutate a directory; production connects one in the dashboard.
 
@@ -502,6 +505,8 @@ The `login_hint` parameter pre-fills the email field, so agent browsers can skip
 ### Picking an account
 
 The login page also lists every account the emulator holds, collapsed behind **Pick an account (N)** and ordered by email, so a test does not have to hard-code an address to sign in as one. Each row submits directly. A user created through the API mid-session appears in the list too. Typing an address that was never seeded still works, which is what sign-up flows rely on.
+
+Hosted AuthKit shows only the email field. To match it, pass `--hide-accounts` (CLI, implies `--interactive`), set `WORKOS_EMULATE_HIDE_ACCOUNTS=1`, or pass `interactiveAuth: { hideAccounts: true }` (programmatic). The list is then left off the page, which also keeps the addresses out of reach of everyone who opens it on a shared instance. Typing an address signs in exactly as before.
 
 ### Choosing an organization
 

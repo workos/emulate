@@ -11,6 +11,7 @@ import {
   formatUser,
   formatIdentity,
   hashPassword,
+  importedPasswordHash,
   formatListResponse,
   findUserByEmail,
   emailsMatch,
@@ -55,6 +56,7 @@ export function userRoutes(ctx: RouteContext): void {
     }
 
     const password = body.password as string | undefined;
+    const importedHash = importedPasswordHash(body);
     if (password) {
       const tooWeak = passwordStrengthError(password, email);
       if (tooWeak) throw tooWeak;
@@ -81,7 +83,7 @@ export function userRoutes(ctx: RouteContext): void {
       external_id: externalId,
       metadata: (body.metadata as Record<string, string>) ?? {},
       locale: null,
-      password_hash: password ? hashPassword(password) : null,
+      password_hash: importedHash ?? (password ? hashPassword(password) : null),
       impersonator: null,
     });
 
@@ -157,6 +159,8 @@ export function userRoutes(ctx: RouteContext): void {
     }
     if (body.email_verified === true) updates.email_verified = true;
 
+    const importedHash = importedPasswordHash(body);
+    if (importedHash !== undefined) updates.password_hash = importedHash;
     if ('password' in body && body.password) {
       const tooWeak = passwordStrengthError(body.password as string, user.email);
       if (tooWeak) throw tooWeak;

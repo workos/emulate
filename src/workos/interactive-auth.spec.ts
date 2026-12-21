@@ -2,6 +2,8 @@
  * Tests for interactive auth mode (HTML login pages)
  */
 import { describe, it, expect, beforeAll, afterAll } from 'bun:test';
+import bcrypt from 'bcryptjs';
+import { withCli, type CliStartup } from '../cli.test-utils.js';
 import { createEmulator, type Emulator } from '../index.js';
 import { getWorkOSStore } from './store.js';
 import { STORE_KEY_PREFIXES } from './constants.js';
@@ -226,6 +228,91 @@ describe('Interactive Auth Mode after reset()', () => {
 });
 
 /**
+ * `interactiveAuth: { hideAccounts: true }` serves the email field alone, as hosted AuthKit does,
+ * for an instance whose account list is long or shared with people who should not see it.
+ */
+describe('Interactive Auth Mode with the accounts hidden', () => {
+  const page = (emulator: Emulator) =>
+    fetch(`${emulator.url}/user_management/authorize?redirect_uri=http://localhost:3000/callback`).then((res) =>
+      res.text(),
+    );
+  const seed = { users: [{ email: 'listed@example.com' }] };
+
+  it('lists the accounts by default', async () => {
+    const emulator = await createEmulator({ port: 0, interactiveAuth: true, seed });
+    try {
+      expect(await page(emulator)).toContain('Pick an account (1)');
+    } finally {
+      await emulator.close();
+    }
+  });
+
+  it('leaves the list off, also after reset(), and still signs in a typed email', async () => {
+    const emulator = await createEmulator({ port: 0, interactiveAuth: { hideAccounts: true }, seed });
+    try {
+      const html = await page(emulator);
+      expect(html).not.toContain('Pick an account');
+      expect(html).not.toContain('listed@example.com');
+      expect(html).toContain('name="email"');
+
+      emulator.reset();
+      expect(await page(emulator)).not.toContain('Pick an account');
+
+      const res = await fetch(`${emulator.url}/user_management/authorize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ redirect_uri: 'http://localhost:3000/callback', email: 'listed@example.com' }),
+        redirect: 'manual',
+      });
+      expect(res.status).toBe(302);
+      expect(res.headers.get('location')).toContain('code=');
+    } finally {
+      await emulator.close();
+    }
+  });
+});
+
+describe('--hide-accounts', () => {
+  /** The email page of a CLI-started emulator, which holds no users, so the list is judged by its markup. */
+  const emailPage = async (startup: CliStartup) => {
+    const res = await fetch(`${startup.url}/user_management/authorize?redirect_uri=http://localhost:3000/callback`, {
+      redirect: 'manual',
+    });
+    return { status: res.status, html: await res.text() };
+  };
+  const createUser = (startup: CliStartup) =>
+    fetch(`${startup.url}/user_management/users`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${startup.apiKey}` },
+      body: JSON.stringify({ email: 'listed@example.com' }),
+    });
+
+  it('serves the email field alone, and implies --interactive', async () => {
+    await withCli(['--hide-accounts'], {}, async (startup) => {
+      expect((await createUser(startup)).status).toBe(201);
+      const { status, html } = await emailPage(startup);
+      expect(status).toBe(200);
+      expect(html).toContain('name="email"');
+      expect(html).not.toContain('Pick an account');
+    });
+  }, 20000);
+
+  it('reads WORKOS_EMULATE_HIDE_ACCOUNTS', async () => {
+    await withCli(['--interactive'], { WORKOS_EMULATE_HIDE_ACCOUNTS: '1' }, async (startup) => {
+      expect((await createUser(startup)).status).toBe(201);
+      expect((await emailPage(startup)).html).not.toContain('Pick an account');
+    });
+  }, 20000);
+
+  it('keeps the list without it', async () => {
+    await withCli(['--interactive'], {}, async (startup) => {
+      expect((await createUser(startup)).status).toBe(201);
+      expect((await emailPage(startup)).html).toContain('Pick an account (1)');
+    });
+  }, 20000);
+});
+
+/**
  * The opt-in password step. Plain interactive mode stays one form fill per login; only
  * `interactiveAuth: { password: true }` puts a password page between the email and the code.
  */
@@ -296,6 +383,13 @@ describe('Interactive Auth Mode with the password step', () => {
           { email: 'multi@example.com', password: 'correct-horse', email_verified: true },
           { email: 'unverified@example.com', password: 'correct-horse' },
           { email: 'mfa@example.com', password: 'correct-horse', email_verified: true, totp: true },
+          // A hash imported from another system, as POST /user_management/users accepts one.
+          {
+            email: 'seeded-hash@example.com',
+            password_hash: bcrypt.hashSync('seeded passphrase', 4),
+            password_hash_type: 'bcrypt',
+            email_verified: true,
+          },
           // Every gate at once: an unverified mailbox, a second factor, and two organizations.
           { email: 'gated@example.com', password: 'correct-horse', totp: true },
         ],
@@ -370,6 +464,53 @@ describe('Interactive Auth Mode with the password step', () => {
     expect(failed).toHaveLength(1);
     expect(failed[0].event).toBe('authentication.password_failed');
     expect(failed[0].data).toMatchObject({ email: 'locked@example.com', error: { code: 'invalid_credentials' } });
+  });
+
+  it('checks the password against an imported bcrypt hash, seeded or created through the API', async () => {
+    await createUser('api-hash@example.com', {
+      password_hash: bcrypt.hashSync('api passphrase', 4),
+      password_hash_type: 'bcrypt',
+      email_verified: true,
+    });
+    for (const [email, password] of [
+      ['seeded-hash@example.com', 'seeded passphrase'],
+      ['api-hash@example.com', 'api passphrase'],
+    ]) {
+      expect((await submit({ email })).status).toBe(200);
+      const wrong = await submit({ email, password: 'not the passphrase' });
+      expect(wrong.status).toBe(401);
+      expect(await wrong.text()).toContain('aria-invalid="true"');
+      const right = await submit({ email, password });
+      expect(right.status).toBe(302);
+      expect(right.headers.get('location')).toContain('code=');
+    }
+  });
+
+  it('refuses to boot with a malformed seeded hash', async () => {
+    await expect(
+      createEmulator({
+        port: 0,
+        seed: { users: [{ email: 'bad-hash@example.com', password_hash: 'not-a-hash', password_hash_type: 'bcrypt' }] },
+      }),
+    ).rejects.toThrow('users[0].password_hash');
+  });
+
+  it('names the seeded field and the reason in the boot error, never the hash', async () => {
+    // A well-formed hash above the cost cap: the refusal that would print a real credential.
+    const hash = bcrypt.hashSync('seeded passphrase', 4).replace('$04$', '$13$');
+    const boot = createEmulator({
+      port: 0,
+      seed: { users: [{ email: 'too-costly' + '@test.com', password_hash: hash, password_hash_type: 'bcrypt' }] },
+    });
+    const error: Error = await boot.then(
+      () => new Error('the emulator booted'),
+      (thrown: Error) => thrown,
+    );
+    expect(error.message).toContain(
+      'users[0].password_hash: The emulator accepts bcrypt hashes with a cost of at most 12.',
+    );
+    expect(error.message).not.toContain(hash);
+    expect(error.message).not.toContain(hash.slice(7));
   });
 
   it('mints a code after the right password, and the exchange reports Password', async () => {

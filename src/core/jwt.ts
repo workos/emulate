@@ -65,6 +65,8 @@ export type JWTPayload = JWTClaims & { [claim: string]: unknown };
 
 interface SignOptions {
   expiresIn?: number;
+  /** Unix timestamp in seconds. Defaults to the time of signing. */
+  issuedAt?: number;
   /**
    * Extra claims to merge into the token, as rendered from a JWT template. Reserved
    * claims (`iss`, `sub`, `exp`, `iat`, `nbf`, `jti`) are dropped: the token's own identity
@@ -198,7 +200,7 @@ export class JWTManager {
   }
 
   sign(payload: Omit<JWTClaims, 'iss' | 'iat' | 'exp'>, options?: SignOptions): string {
-    const now = Math.floor(Date.now() / 1000);
+    const now = options?.issuedAt ?? Math.floor(Date.now() / 1000);
     const expiresIn = options?.expiresIn ?? 3600;
 
     const templateClaims: Record<string, unknown> = {};
