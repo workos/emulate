@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'bun:test';
+import { describe, it, expect, beforeEach, spyOn } from 'bun:test';
 import { createServer, type ApiKeyMap, type Store } from '../../core/index.js';
 import { workosPlugin } from '../index.js';
 import { getWorkOSStore } from '../store.js';
@@ -445,6 +445,35 @@ describe('Agent Auth routes', () => {
       });
       const body = await mintOk(blueprint.id, { type: 'autonomous', organization_id: org.id });
       expect(body.expires_in).toBe(120);
+    });
+
+    it('uses the same clock for session expiry and token lifetime across a second boundary', async () => {
+      const { org, blueprint } = await seedWorld({
+        session_settings: { max_age_seconds: 3600, access_token_ttl_seconds: 300, refresh_token_ttl_seconds: 120 },
+      });
+      const sessions = ws().agentInstanceSessions;
+      const insert = sessions.insert.bind(sessions);
+      const startedAt = Math.floor(Date.now() / 1000) * 1000 + 999;
+      let now = startedAt;
+      const clock = spyOn(Date, 'now').mockImplementation(() => now);
+      const insertSpy = spyOn(sessions, 'insert').mockImplementation((input) => {
+        const session = insert(input);
+        now++;
+        return session;
+      });
+      try {
+        const body = await mintOk(blueprint.id, { type: 'autonomous', organization_id: org.id });
+        const { payload } = decodeJwt(body.access_token);
+        const session = sessions.get(body.agent_instance_session_id)!;
+        expect(new Date(session.expires_at).getTime()).toBe(startedAt + 120_000);
+        expect(body.expires_in).toBe(120);
+        expect(payload.iat).toBe(Math.floor(startedAt / 1000));
+        expect(payload.exp - payload.iat).toBe(120);
+        expect(payload.exp * 1000).toBeLessThanOrEqual(new Date(session.expires_at).getTime());
+      } finally {
+        insertSpy.mockRestore();
+        clock.mockRestore();
+      }
     });
   });
 
