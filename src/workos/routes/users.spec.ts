@@ -317,6 +317,28 @@ describe('User routes', () => {
       expect((await signIn('rehashed@test.com', 'correct horse battery staple')).status).toBe(400);
     });
 
+    it('removes the password resets of the user when the password changes, as production does', async () => {
+      const user = await json(await create({ email: 'reset-then-set@test.com' }));
+      const requestReset = async () =>
+        json(
+          await req('/user_management/password_reset', { method: 'POST', body: JSON.stringify({ email: user.email }) }),
+        );
+      const statusOf = async (reset: { id: string }) =>
+        (await req(`/user_management/password_reset/${reset.id}`)).status;
+
+      // An update that does not set a password keeps the reset.
+      const first = await requestReset();
+      await update(user.id, { first_name: 'Still' });
+      expect(await statusOf(first)).toBe(200);
+
+      await update(user.id, { password: 'correct horse battery staple' });
+      expect(await statusOf(first)).toBe(404);
+
+      const second = await requestReset();
+      await update(user.id, { password_hash: BCRYPT_HASH, password_hash_type: 'bcrypt' });
+      expect(await statusOf(second)).toBe(404);
+    });
+
     it('accepts every bcrypt prefix and does not apply the password policy to the hash', async () => {
       // `test123` fails the policy as a plain password; its hash is imported as it is.
       for (const prefix of ['$2a$', '$2b$', '$2y$']) {
@@ -565,6 +587,38 @@ describe('User routes', () => {
       });
       expect(same.status).toBe(200);
       expect((await json(same)).email).toBe('mine@test.com');
+    });
+
+    it('removes the password resets of the user, as production clears the reset token', async () => {
+      const user = await json(
+        await req('/user_management/users', {
+          method: 'POST',
+          body: JSON.stringify({ email: 'former@test.com', email_verified: true }),
+        }),
+      );
+      const reset = await json(
+        await req('/user_management/password_reset', {
+          method: 'POST',
+          body: JSON.stringify({ email: 'former@test.com' }),
+        }),
+      );
+      const changeEmail = (email: string) =>
+        req(`/user_management/users/${user.id}`, { method: 'PUT', body: JSON.stringify({ email }) });
+
+      // The same address in a different case is not a change, and the reset stays.
+      await changeEmail('FORMER@test.com');
+      expect((await req(`/user_management/password_reset/${reset.id}`)).status).toBe(200);
+
+      await changeEmail('replacement@test.com');
+      expect((await req(`/user_management/password_reset/${reset.id}`)).status).toBe(404);
+      const confirm = await req('/user_management/password_reset/confirm', {
+        method: 'POST',
+        body: JSON.stringify({ token: reset.password_reset_token, new_password: 'correct horse battery staple' }),
+      });
+      expect(confirm.status).toBe(404);
+      expect((await json(confirm)).code).toBe('password_reset_token_not_found');
+      // The old link did not verify the new address.
+      expect((await json(await req(`/user_management/users/${user.id}`))).email_verified).toBe(false);
     });
   });
 

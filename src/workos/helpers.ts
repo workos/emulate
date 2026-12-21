@@ -574,6 +574,16 @@ export function generateVerificationToken(): string {
   return randomBytes(16).toString('hex');
 }
 
+const BASE62 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+
+/**
+ * Production's `generateToken('base62', 25)`: 25 base62 characters and no prefix. Production
+ * makes webhook signing secrets, domain verification tokens and password reset tokens with it.
+ */
+export function generateBase62Token(): string {
+  return Array.from({ length: 25 }, () => BASE62[randomInt(BASE62.length)]).join('');
+}
+
 export function generateCode(): string {
   return String(Math.floor(100000 + Math.random() * 900000));
 }
@@ -2241,16 +2251,6 @@ export function formatWebhookEndpoint(ep: WorkOSWebhookEndpoint): Record<string,
     created_at: ep.created_at,
     updated_at: ep.updated_at,
   };
-}
-
-const BASE62 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-
-/**
- * A webhook signing secret shaped like production's: 25 base62 characters
- * (`WebhookEndpointsService.create`, `generateToken('base62', 25)`), no prefix.
- */
-export function generateWebhookSecret(): string {
-  return Array.from({ length: 25 }, () => BASE62[randomInt(BASE62.length)]).join('');
 }
 
 export function formatAgentBlueprint(b: WorkOSAgentBlueprint): Record<string, unknown> {

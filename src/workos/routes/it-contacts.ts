@@ -133,7 +133,7 @@ export function itContactRoutes(ctx: RouteContext): void {
 
     // The setup link the invitation would have emailed. Nothing delivers it and no route
     // serves it; it exists so the invitation has the artifact production would have created.
-    const baseUrl = new URL(c.req.url).origin;
+    const baseUrl = ctx.publicUrl ?? new URL(c.req.url).origin;
     // Silent, like the emulator's other non-serialized stamps (`last_used_at`,
     // `last_sign_in_at`): none of this reaches the wire, so `updated_at` must not move and
     // claim the resource changed.

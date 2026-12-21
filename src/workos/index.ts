@@ -50,6 +50,7 @@ import { eventRoutes } from './routes/events.js';
 import { EventBus } from './event-bus.js';
 import {
   STORE_KEYS,
+  STORE_KEY_PREFIXES,
   EVENTS,
   SUBSCRIBABLE_EVENTS,
   DEFAULT_RESOURCE_TYPE_SLUG,
@@ -95,7 +96,7 @@ import {
   formatAgentInstance,
   formatAgentInstanceSessionEvent,
   generateClientId,
-  generateWebhookSecret,
+  generateBase62Token,
   findUserByEmail,
   provisionInvitee,
   formatConnectedAccountEvent,
@@ -1049,7 +1050,7 @@ export function seedFromConfig(store: Store, _baseUrl: string, config: WorkOSSee
       ws.webhookEndpoints.insert({
         object: 'webhook_endpoint',
         endpoint_url: endpointUrl,
-        secret: whConfig.secret ?? generateWebhookSecret(),
+        secret: whConfig.secret ?? generateBase62Token(),
         status,
         events: [...new Set(events)],
       });
@@ -1279,7 +1280,6 @@ export const workosPlugin: ServicePlugin = {
     groupRoutes(ctx);
     userRoutes(ctx);
     emailVerificationRoutes(ctx);
-    passwordResetRoutes(ctx);
     magicAuthRoutes(ctx);
     authFactorRoutes(ctx);
     sessionRoutes(ctx);
@@ -1325,6 +1325,7 @@ export const workosPlugin: ServicePlugin = {
       debugMode: webhookDebugMode,
     });
     ctx.store.setData(STORE_KEYS.eventBus, eventBus);
+    passwordResetRoutes(ctx, eventBus);
     const ws = getWorkOSStore(ctx.store);
 
     ws.users.setHooks({
@@ -1434,6 +1435,7 @@ export const workosPlugin: ServicePlugin = {
     });
     ws.passwordResets.setHooks({
       onInsert: (pr) => eventBus.emit({ event: EVENTS.passwordResetCreated, data: formatPasswordReset(pr) }),
+      onDelete: (pr) => ctx.store.deleteData(`${STORE_KEY_PREFIXES.passwordResetSignIn}${pr.id}`),
     });
     // Organization-scoped roles share the roles collection but have their own spec events
     ws.roles.setHooks({

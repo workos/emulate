@@ -76,7 +76,7 @@ export function portalRoutes(ctx: RouteContext): void {
       }
     }
 
-    const baseUrl = new URL(c.req.url).origin;
+    const baseUrl = ctx.publicUrl ?? new URL(c.req.url).origin;
     return c.json({ link: `${baseUrl}/portal/${intent}/${organization}` }, 201);
   });
 }

@@ -2,7 +2,8 @@
 
 How the emulator mints and signs tokens, and where it will send a browser: custom claims through
 JWT templates, a signing key and issuer that survive restarts, OIDC discovery for clients that look
-up their endpoints, and the hosts the authorize endpoints redirect to.
+up their endpoints, the hosts the authorize endpoints redirect to, and the public URL the links it
+mints are built from.
 
 ## JWT Templates (custom claims)
 
@@ -96,7 +97,8 @@ rather than replaying the login.
 
 ## Stable Signing Key and Issuer
 
-By default the emulator generates an RSA keypair at startup and builds `iss` from its own URL. That
+By default the emulator generates an RSA keypair at startup and builds `iss` from its own URL (or
+from the [public URL](#public-url), when one is set). That
 is fine for a single run, but it means a restart invalidates every token already issued and changes
 the published JWKS — and the issuer moves with the port.
 
@@ -174,10 +176,11 @@ Those five fields are the whole document production returns. `subject_types_supp
 required — a client that needs them fails against WorkOS too, and an emulator that papered over
 that would be hiding the failure rather than reproducing it.
 
-The endpoints follow the host the document was fetched over, so reaching the emulator as
+With a [public URL](#public-url), discovery advertises endpoints under that URL, including its path.
+Otherwise the endpoints follow the request origin, so reaching the emulator as
 `host.docker.internal` or a compose service name gets a document pointing back at that name rather
-than at localhost. `issuer` is the one field that does not: it has to equal the `iss` the emulator
-mints, whatever name the document was fetched under. If a strict client enforces OIDC Discovery
+than at localhost. `issuer` always matches the `iss` the emulator mints, whatever name the
+document was fetched under. If a strict client enforces OIDC Discovery
 §4.3 — `issuer` must equal the URL the document was fetched from — and you reach the emulator under
 a name other than its own base URL, set `--issuer` to that name.
 
@@ -251,3 +254,33 @@ Notes:
   is any URI with no authority at all (`view-source:javascript:…`, `jar:`, `about:blank`), which
   the host check has nothing to say about and `*` would otherwise wave through. Custom app schemes
   (`myapp://callback`, for native clients) keep their host and are allowed if that host is.
+
+## Public URL
+
+Every link the emulator mints — `password_reset_url`, an invitation's `accept_invitation_url`, the
+device `verification_uri`, the SSO `logout_url` — is built from `http://localhost:<port>`, the URL it
+binds to. That is right on a developer machine, and wrong when the emulator runs behind a proxy or
+an ingress and a browser elsewhere has to open those links. Name the URL it is reached at:
+
+```bash
+workos-emulate --host 0.0.0.0 --public-url https://workos.dev.example.test
+```
+
+`WORKOS_EMULATE_PUBLIC_URL` is the environment equivalent. The flag wins over the environment.
+Programmatically, `createEmulator({ publicUrl: 'https://workos.dev.example.test' })`.
+
+| Without `--public-url`                      | With it                                                                                     |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Links start with `http://localhost:<port>`  | Links start with the public URL                                                             |
+| The portal `link` uses the request origin   | The portal `link` uses the public URL                                                       |
+| `iss` defaults to `http://localhost:<port>` | `iss` defaults to the public URL, as production's is its public host; `--issuer` still wins |
+| The startup JSON has `url`                  | The startup JSON has `url` (still the bound URL) and `publicUrl`                            |
+
+The value must be an absolute `http` or `https` URL without a query, fragment or credentials, or the
+emulator refuses to start; a trailing slash is dropped. A path is kept, and a proxy serving the
+emulator under it must strip it before forwarding, since the routes themselves are mounted at `/`.
+Hosted sign-in and password reset keep that path on forms, links and redirects back to the emulator.
+OIDC and OAuth discovery also advertise endpoints under the public URL. The AuthKit-domain
+documents remain at the well-known routes under the proxy prefix; clients that need the RFC 8414
+path-inserted URL require a proxy mapping for it.
+The emulator still listens where `--host` and `--port` say.

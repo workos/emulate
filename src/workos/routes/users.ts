@@ -205,6 +205,9 @@ export function userRoutes(ctx: RouteContext): void {
     }
 
     const updated = ws.users.update(user.id, updates);
+    // Production clears the reset token when the email or the password changes
+    // (userland-users-creator-updater.ts). An earlier reset link is then not valid.
+    if (updates.email || updates.password_hash) ws.passwordResets.deleteBy('user_id', user.id);
     return c.json(formatUser(updated!));
   });
 

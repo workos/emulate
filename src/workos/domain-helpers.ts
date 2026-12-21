@@ -1,7 +1,7 @@
-import { randomInt } from 'node:crypto';
 import { unprocessableEntity, validationFailed } from '../core/index.js';
 import { COMMON_CONSUMER_DOMAINS } from './consumer-domains.js';
 import type { WorkOSOrganizationDomain } from './entities.js';
+import { generateBase62Token } from './helpers.js';
 import type { WorkOSStore } from './store.js';
 
 /**
@@ -75,15 +75,6 @@ export function rejectConsumerDomains(domains: string[]): void {
       `The domain ${consumer} is a public consumer domain and cannot be attached to an organization.`,
     );
   }
-}
-
-const BASE62 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-
-/** The token production mints when DNS verification starts: `generateToken('base62', 25)`. */
-export function generateDomainVerificationToken(): string {
-  let token = '';
-  for (let i = 0; i < 25; i++) token += BASE62[randomInt(BASE62.length)];
-  return token;
 }
 
 /**
@@ -162,6 +153,6 @@ export function startDnsVerification(ws: WorkOSStore, domain: WorkOSOrganization
   return ws.organizationDomains.update(domain.id, {
     state: 'pending',
     verification_strategy: 'dns',
-    verification_token: generateDomainVerificationToken(),
+    verification_token: generateBase62Token(),
   })!;
 }

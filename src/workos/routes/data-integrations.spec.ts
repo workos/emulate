@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, setSystemTime } from 'bun:test';
 import { ConflictException } from '@workos-inc/node';
 import { createServer, type ApiKeyMap } from '../../core/index.js';
+import { createEmulator } from '../../index.js';
 import { workosPlugin, seedFromConfig } from '../index.js';
 import { STORE_KEYS } from '../constants.js';
 import { getWorkOSStore } from '../store.js';
@@ -662,6 +663,42 @@ describe('Data Integrations routes', () => {
 
       expect((await visit(url, { method: 'POST' })).status).toBe(200);
       expect(getWorkOSStore(store).connectedAccounts.all()).toHaveLength(1);
+    });
+
+    it('submits consent to the public URL path prefix', async () => {
+      const prefix = '/workos';
+      const publicUrl = `https://example.test${prefix}`;
+      const emulator = await createEmulator({
+        port: 0,
+        publicUrl,
+        interactiveAuth: true,
+        seed: { users: [{ email: 'member@acme.test' }] },
+      });
+
+      try {
+        const ws = getWorkOSStore(emulator.store);
+        const authorize = await fetch(`${emulator.url}/data-integrations/google-calendar/authorize`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${emulator.apiKey}` },
+          body: JSON.stringify({ user_id: ws.users.all()[0].id }),
+        });
+        expect(authorize.status).toBe(200);
+        const { url } = await json(authorize);
+        expect(url).toStartWith(`${publicUrl}/data-integrations/`);
+        const viaProxy = (path: string) => {
+          expect(path).toStartWith(`${prefix}/`);
+          return `${emulator.url}${path.slice(prefix.length)}`;
+        };
+        const browserPath = new URL(url).pathname;
+        const page = await fetch(viaProxy(browserPath));
+        expect(page.status).toBe(200);
+        const action = (await page.text()).match(/<form method="POST" action="([^"]+)">/)?.[1] ?? '';
+        expect(action).toBe(browserPath);
+        expect((await fetch(viaProxy(action), { method: 'POST' })).status).toBe(200);
+        expect(ws.connectedAccounts.all()).toHaveLength(1);
+      } finally {
+        await emulator.close();
+      }
     });
 
     it('refuses a former member under --interactive, before and after the Allow page', async () => {
