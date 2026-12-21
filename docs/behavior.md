@@ -537,6 +537,11 @@ clears it). `config` is not stored.
 
 ## Applications
 
+Authorized applications carry the `organization_id` selected when the user granted consent,
+or `null` for a grant without an organization. The organization list includes only grants for
+that organization. The user list includes all of the user's grants unless filtered by
+`organization_id`. An unknown organization ID returns `404`.
+
 A redirect URI is stored as a bare string, so `default` is accepted on create and update but always
 reported as `false`. `uses_pkce` and `is_first_party` are stored and reported; `uses_pkce` makes a
 public client, whose codes `/oauth2/token` redeems by PKCE verifier alone and which may present no
