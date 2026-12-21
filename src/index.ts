@@ -99,10 +99,10 @@ export interface EmulatorOptions {
   /**
    * How webhook deliveries are retried. A delivery that fails (no 2xx within 5 seconds) is retried
    * `maxRetries` times, waiting `initialDelayMs` before the first retry and multiplying the wait by
-   * `backoffMultiplier` up to `maxDelayMs`; then it goes to the dead-letter queue. Defaults: 3
-   * retries, 1 s growing ×2 to at most 10 s. Production retries with backoff for about three days;
-   * raise `maxRetries` and `maxDelayMs` to model a receiver that recovers late. Fields left out keep
-   * their default. `close()` and `reset()` cancel the retries still waiting.
+   * `backoffMultiplier` up to `maxDelayMs`. By default the emulator retries 3 times, starting at 1 s
+   * and doubling up to 10 s. Production retries with backoff for about three days. Raise `maxRetries`
+   * and `maxDelayMs` to model a receiver that recovers late. Omitted fields keep their defaults.
+   * Inspect failures with `getDeadLetterQueue()`. Both `close()` and `reset()` cancel pending retries.
    */
   webhookRetryConfig?: {
     maxRetries?: number;
@@ -122,6 +122,14 @@ export interface InteractiveAuthOptions {
   password?: boolean;
 }
 
+export interface WebhookDeadLetter {
+  endpointId: string;
+  endpointUrl: string;
+  eventId: string;
+  event: string;
+  error: string;
+}
+
 export interface Emulator {
   url: string;
   port: number;
@@ -132,6 +140,10 @@ export interface Emulator {
   addErrorHook(hook: ErrorHookInput): ErrorHook;
   removeErrorHook(id: string): boolean;
   listErrorHooks(): ErrorHook[];
+  /** Snapshot of the last 100 webhook deliveries that exhausted their retries, oldest first. */
+  getDeadLetterQueue(): WebhookDeadLetter[];
+  /** Forget recorded failures without interrupting pending deliveries. Reset and close also clear them. */
+  clearDeadLetterQueue(): void;
 }
 
 export async function createEmulator(options: EmulatorOptions = {}): Promise<Emulator> {
@@ -311,6 +323,7 @@ export async function createEmulator(options: EmulatorOptions = {}): Promise<Emu
       );
       cancelPendingDelays(store);
       eventBus?.cancelPendingDeliveries();
+      eventBus?.clearDeadLetterQueue();
       store.reset();
       // store.reset() drops the apiKeyMap data entry, but the auth middleware still holds
       // the original `apiKeys` object by reference. Restore that same object in place (to
@@ -333,6 +346,7 @@ export async function createEmulator(options: EmulatorOptions = {}): Promise<Emu
       // A webhook retry waiting out its backoff holds a timer that would outlive the server, and a
       // request the server is still finishing could start a new delivery: stop them for good.
       eventBus?.stopDeliveries();
+      eventBus?.clearDeadLetterQueue();
       return closeServers();
     },
     addErrorHook(hook: ErrorHookInput): ErrorHook {
@@ -343,6 +357,18 @@ export async function createEmulator(options: EmulatorOptions = {}): Promise<Emu
     },
     listErrorHooks(): ErrorHook[] {
       return getErrorHooks(store);
+    },
+    getDeadLetterQueue() {
+      return (eventBus?.getDeadLetterQueue() ?? []).map(({ endpoint, event, error }) => ({
+        endpointId: endpoint.id,
+        endpointUrl: endpoint.endpoint_url,
+        eventId: event.id,
+        event: event.event,
+        error: error.message,
+      }));
+    },
+    clearDeadLetterQueue() {
+      eventBus?.clearDeadLetterQueue();
     },
   };
 }

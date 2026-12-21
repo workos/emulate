@@ -37,10 +37,18 @@ export const DEFAULT_RETRY_CONFIG: WebhookRetryConfig = {
   backoffMultiplier: 2,
 };
 
+const MAX_DEAD_LETTERS = 100;
+
+interface DeadLetter {
+  endpoint: WorkOSWebhookEndpoint;
+  event: WorkOSEvent;
+  error: Error;
+}
+
 export class EventBus {
   private endpointsByEvent = new Map<string, Set<string>>();
   private catchAllEndpoints = new Set<string>();
-  private deadLetterQueue: Array<{ endpoint: WorkOSWebhookEndpoint; event: WorkOSEvent; error: Error }> = [];
+  private deadLetterQueue: DeadLetter[] = [];
   private retryConfig: Partial<WebhookRetryConfig> | undefined;
   private debugMode: boolean;
   /**
@@ -179,7 +187,7 @@ export class EventBus {
       console.log(`[EventBus] Adding webhook to dead letter queue: ${endpoint.endpoint_url}`);
     }
 
-    this.deadLetterQueue.push({
+    this.enqueueDeadLetter({
       endpoint,
       event,
       error: lastError || new Error('Unknown error'),
@@ -222,8 +230,13 @@ export class EventBus {
     this.pending.abort();
   }
 
+  private enqueueDeadLetter(item: DeadLetter): void {
+    if (this.deadLetterQueue.length >= MAX_DEAD_LETTERS) this.deadLetterQueue.shift();
+    this.deadLetterQueue.push(item);
+  }
+
   /** Get the dead letter queue for inspection/testing */
-  getDeadLetterQueue(): Array<{ endpoint: WorkOSWebhookEndpoint; event: WorkOSEvent; error: Error }> {
+  getDeadLetterQueue(): DeadLetter[] {
     return [...this.deadLetterQueue];
   }
 
@@ -246,7 +259,7 @@ export class EventBus {
         success++;
       } catch {
         failed++;
-        this.deadLetterQueue.push(item); // Put it back if it still fails
+        this.enqueueDeadLetter(item);
       }
     }
 

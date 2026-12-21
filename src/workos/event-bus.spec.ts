@@ -256,6 +256,19 @@ describe('EventBus', () => {
       expect(bus.getDeadLetterQueue()).toHaveLength(1);
     });
 
+    it('keeps only the 100 most recent failed deliveries, oldest first', async () => {
+      failingFetch();
+      const { bus, deliver } = setup({ maxRetries: 0 });
+      for (let i = 0; i < 101; i++) {
+        bus.emit({ event: 'user.created', data: { index: i } });
+        await deliver.mock.results[i].value;
+      }
+
+      expect(bus.getDeadLetterQueue().map(({ event }) => event.data.index)).toEqual(
+        Array.from({ length: 100 }, (_, i) => i + 1),
+      );
+    });
+
     it('does not hold up other events while one waits for a retry, and a cancel ends the wait', async () => {
       // Real timers here: the first event fails and waits a minute for its retry.
       const bus = new EventBus(store, { retryConfig: { maxRetries: 1, initialDelayMs: 60_000 } });

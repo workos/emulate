@@ -35,25 +35,38 @@ async function triggerDelivery(emulator: { url: string; apiKey: string }, receiv
   expect((await call('/organizations', { name: 'Acme' })).status).toBe(201);
 }
 
-/** Wait until the receiver has seen `count` attempts. */
-async function waitForHits(hits: () => number, count: number) {
-  for (let waited = 0; hits() < count && waited < 5000; waited += 20) await Bun.sleep(20);
+async function waitForCount(count: () => number, target: number) {
+  for (let waited = 0; count() < target && waited < 5000; waited += 20) await Bun.sleep(20);
 }
 
 /** Wait for `count` attempts, then a little longer to catch any extra one. */
 async function settle(hits: () => number, count: number) {
-  await waitForHits(hits, count);
+  await waitForCount(hits, count);
   await Bun.sleep(300);
 }
 
 describe('webhook retry options', () => {
-  it('createEmulator honours webhookRetryConfig', async () => {
+  it('records one failure after all configured retries and lets callers inspect and clear it', async () => {
     const receiver = await failingReceiver();
     const emulator = await createEmulator({ port: 0, webhookRetryConfig: { maxRetries: 2, maxDelayMs: 10 } });
     try {
       await triggerDelivery(emulator, receiver.url);
-      await settle(receiver.hits, 3);
+      await waitForCount(() => emulator.getDeadLetterQueue().length, 1);
       expect(receiver.hits()).toBe(3);
+      const failures = emulator.getDeadLetterQueue();
+      expect(failures).toEqual([
+        {
+          endpointId: expect.any(String),
+          endpointUrl: receiver.url,
+          eventId: expect.any(String),
+          event: 'organization.created',
+          error: expect.stringContaining('HTTP 500'),
+        },
+      ]);
+      failures[0].event = 'changed';
+      expect(emulator.getDeadLetterQueue()[0].event).toBe('organization.created');
+      emulator.clearDeadLetterQueue();
+      expect(emulator.getDeadLetterQueue()).toEqual([]);
     } finally {
       await emulator.close();
       await receiver.close();
@@ -65,7 +78,7 @@ describe('webhook retry options', () => {
     const emulator = await createEmulator({ port: 0, webhookRetryConfig: { initialDelayMs: 1000, maxDelayMs: 1000 } });
     try {
       await triggerDelivery(emulator, receiver.url);
-      await waitForHits(receiver.hits, 1);
+      await waitForCount(receiver.hits, 1);
       expect(receiver.hits()).toBe(1);
     } finally {
       await emulator.close();
@@ -81,7 +94,7 @@ describe('webhook retry options', () => {
     const emulator = await createEmulator({ port: 0, webhookRetryConfig: { initialDelayMs: 1000, maxDelayMs: 1000 } });
     try {
       await triggerDelivery(emulator, receiver.url);
-      await waitForHits(receiver.hits, 1);
+      await waitForCount(receiver.hits, 1);
       emulator.reset();
       await Bun.sleep(1500);
       expect(receiver.hits()).toBe(1);
@@ -96,7 +109,7 @@ describe('webhook retry options', () => {
     const emulator = await createEmulator({ port: 0, webhookRetryConfig: { maxRetries: 0 } });
     try {
       await triggerDelivery(emulator, receiver.url);
-      await waitForHits(receiver.hits, 1);
+      await waitForCount(receiver.hits, 1);
     } finally {
       await emulator.close();
     }
@@ -115,21 +128,25 @@ describe('webhook retry options', () => {
     await receiver.close();
   });
 
-  it('reset() keeps delivering the events emitted after it', async () => {
+  it('reset() clears failures and keeps delivering new events, and close() clears failures', async () => {
     const receiver = await failingReceiver();
     const emulator = await createEmulator({ port: 0, webhookRetryConfig: { maxRetries: 0 } });
     try {
       await triggerDelivery(emulator, receiver.url);
-      await waitForHits(receiver.hits, 1);
+      await waitForCount(() => emulator.getDeadLetterQueue().length, 1);
+      expect(emulator.getDeadLetterQueue()).toHaveLength(1);
       emulator.reset();
+      expect(emulator.getDeadLetterQueue()).toEqual([]);
       // reset() drops the endpoint with the rest of the store, so register it again.
       await triggerDelivery(emulator, receiver.url);
-      await settle(receiver.hits, 2);
+      await waitForCount(() => emulator.getDeadLetterQueue().length, 1);
       expect(receiver.hits()).toBe(2);
+      expect(emulator.getDeadLetterQueue()).toHaveLength(1);
     } finally {
       await emulator.close();
       await receiver.close();
     }
+    expect(emulator.getDeadLetterQueue()).toEqual([]);
   });
 
   it.each([{ maxRetries: -1 }, { maxRetries: 1.5 }, { maxDelayMs: 2_147_483_648 }, { backoffMultiplier: 0.5 }])(
