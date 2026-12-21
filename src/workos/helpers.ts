@@ -1271,7 +1271,7 @@ export function formatCorsOrigin(o: WorkOSCorsOrigin): Record<string, unknown> {
 }
 
 export function formatAuthorizedApplication(a: WorkOSAuthorizedApplication): Record<string, unknown> {
-  return formatEntity(a);
+  return { ...formatEntity(a), organization_id: a.organization_id ?? null };
 }
 
 // The spec's ConnectedAccount names the provider only in the request path; the slug, the

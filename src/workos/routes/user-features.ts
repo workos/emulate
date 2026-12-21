@@ -10,7 +10,11 @@ export function userFeatureRoutes(ctx: RouteContext): void {
     const user = ws.users.get(c.req.param('user_id'));
     if (!user) throw notFound('User', c.req.param('user_id'));
 
-    const apps = ws.authorizedApplications.findBy('user_id', user.id);
+    const organizationId = c.req.query('organization_id');
+    if (organizationId && !ws.organizations.get(organizationId)) throw notFound('Organization', organizationId);
+
+    let apps = ws.authorizedApplications.findBy('user_id', user.id);
+    if (organizationId) apps = apps.filter((a) => a.organization_id === organizationId);
     return c.json({
       object: 'list',
       data: apps.map(formatAuthorizedApplication),

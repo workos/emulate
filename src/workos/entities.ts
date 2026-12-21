@@ -437,6 +437,7 @@ export interface WorkOSCorsOrigin extends Entity {
 export interface WorkOSAuthorizedApplication extends Entity {
   object: 'authorized_application';
   user_id: string;
+  organization_id?: string | null;
   name: string;
   redirect_uri: string;
 }

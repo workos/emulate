@@ -196,7 +196,7 @@ export const STRICT_QUERY_OPERATIONS: Partial<Record<QueryOperation, StrictQuery
   },
   'GET /user_management/users/{user_id}/authorized_applications': {
     controller: 'application-consents/authorized-applications.controller.ts',
-    dto: 'ListAuthorizedApplicationsQueryDto',
+    dto: 'ListUserAuthorizedApplicationsQueryDto',
   },
   'GET /user_management/users/{userlandUserId}/auth_factors': {
     controller: 'userland-user-authentication-factors/userland-user-authentication-factors.controller.ts',
