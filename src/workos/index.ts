@@ -96,7 +96,7 @@ import {
   formatAgentInstance,
   formatAgentInstanceSessionEvent,
   generateClientId,
-  generateWebhookSecret,
+  generateBase62Token,
   findUserByEmail,
   provisionInvitee,
   formatConnectedAccountEvent,
@@ -1050,7 +1050,7 @@ export function seedFromConfig(store: Store, _baseUrl: string, config: WorkOSSee
       ws.webhookEndpoints.insert({
         object: 'webhook_endpoint',
         endpoint_url: endpointUrl,
-        secret: whConfig.secret ?? generateWebhookSecret(),
+        secret: whConfig.secret ?? generateBase62Token(),
         status,
         events: [...new Set(events)],
       });

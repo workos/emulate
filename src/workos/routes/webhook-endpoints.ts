@@ -1,7 +1,7 @@
 import { type RouteContext, WorkOSApiError, notFound, parseJsonBody, parseListParams } from '../../core/index.js';
 import { getWorkOSStore } from '../store.js';
 import { SUBSCRIBABLE_EVENTS } from '../constants.js';
-import { formatWebhookEndpoint, formatListResponse, generateWebhookSecret } from '../helpers.js';
+import { formatWebhookEndpoint, formatListResponse, generateBase62Token } from '../helpers.js';
 import type { WorkOSWebhookEndpoint } from '../entities.js';
 
 /**
@@ -134,7 +134,7 @@ export function webhookEndpointRoutes(ctx: RouteContext): void {
     const endpoint = ws.webhookEndpoints.insert({
       object: 'webhook_endpoint',
       endpoint_url: endpointUrl,
-      secret: generateWebhookSecret(),
+      secret: generateBase62Token(),
       status: 'enabled',
       events: [...new Set(events)],
     });
