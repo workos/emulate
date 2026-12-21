@@ -90,13 +90,22 @@ describe('publicUrl', () => {
     expect(discovery.issuer).toBe(`${emulator.url}/user_management/client_123`);
   });
 
-  it.each([
-    'workos.example.test',
-    'ftp://workos.example.test',
-    'https://workos.example.test/?a=b',
-    'https://u:p@workos.example.test',
-  ])('refuses %s before binding', async (value) => {
-    await expect(createEmulator({ port: 0, publicUrl: value })).rejects.toThrow(`Invalid publicUrl: ${value}`);
+  it.each(['workos.example.test', 'ftp://workos.example.test', 'https://workos.example.test/?a=b'])(
+    'refuses %s before binding',
+    async (value) => {
+      await expect(createEmulator({ port: 0, publicUrl: value })).rejects.toThrow(`Invalid publicUrl: ${value}`);
+    },
+  );
+
+  it('refuses credentials without printing them', async () => {
+    const error = await createEmulator({ port: 0, publicUrl: 'https://admin:hunter2@workos.example.test' }).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(Error);
+    const { message } = error as Error;
+    expect(message).toContain('Invalid publicUrl: https://***@workos.example.test/');
+    expect(message).not.toContain('hunter2');
+    expect(message).not.toContain('admin');
   });
 
   it('keeps a path prefix', () => {
