@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import chalk from 'chalk';
 import { parse as parseYaml } from 'yaml';
 import { createEmulator, type EmulatorSeedConfig } from './index.js';
-import { checkForUpdates, shouldCheckForUpdates } from './version-check.js';
+import { checkForUpdates, isEnabledEnvironmentValue, shouldCheckForUpdates } from './version-check.js';
 import { VERSION } from './version.js';
 import { validateSeedConfig, formatValidationErrors } from './workos/config-validator.js';
 
@@ -218,11 +218,6 @@ function splitHosts(value: string): string[] {
     .split(',')
     .map((host) => host.trim())
     .filter((host) => host !== '');
-}
-
-/** A boolean environment variable is on when it is `1` or `true`, as the update-check variables are. */
-function isEnabledEnvironmentValue(value: string | undefined): boolean {
-  return value === '1' || value?.toLowerCase() === 'true';
 }
 
 function parsePort(value: string): number {
