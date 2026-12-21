@@ -108,10 +108,12 @@ workos-emulate --port 9100 --json
 workos-emulate --seed workos-emulate.config.yaml
 workos-emulate --interactive          # serve login pages for E2E browser testing
 workos-emulate --interactive-password # ...and ask a user who has a password for it
+workos-emulate --hide-accounts        # ...with only the email field, no account list
 workos-emulate --signing-key ci-key.pem --issuer https://api.workos.com  # stable JWKS and iss
 workos-emulate --redirect-hosts app.example.test  # allow a non-localhost redirect_uri
 workos-emulate --public-url https://workos.dev.example.test  # build minted links from the URL clients reach
 workos-emulate --requests-per-minute 10000  # widen the per-key request budget (default 1000)
+workos-emulate --webhook-max-retries 6 --webhook-max-retry-delay-ms 60000  # retry failed webhooks longer
 workos-emulate --version
 ```
 
@@ -147,7 +149,7 @@ reach it.
   there. `--host 0.0.0.0` and [`--redirect-hosts`](docs/tokens.md#redirect-uri-hosts) widen that,
   and the Docker image binds to `0.0.0.0` already.
 - **Nothing is persisted or encrypted.** State lives in memory, there is no TLS, and webhook
-  deliveries are signed but never retried.
+  deliveries are signed, and their retries are held in memory as well.
 - **A pinned signing key is a fixture.** Never point the emulator at a key your production
   environment trusts.
 

@@ -26,8 +26,14 @@ import {
   formatPermission,
 } from '../helpers.js';
 import { resolvePrimaryRole } from '../role-helpers.js';
-import { membershipRoleFields, membershipRoleSlugs } from '../membership-roles.js';
-import { findOrCreateOrganizationResource } from '../organization-resource.js';
+import {
+  membershipRoleFields,
+  membershipRoleSlugs,
+  multipleRolesEnabled,
+  multipleRolesNotEnabled,
+  orderRoleSlugs,
+} from '../membership-roles.js';
+import { findOrCreateOrganizationResource, isOrganizationRoot } from '../organization-resource.js';
 import { optionalNonEmpty, required, validateBody } from '../authorization-validation.js';
 
 // An unknown role slug on a group role assignment is production's
@@ -166,18 +172,19 @@ function listedRoleAssignments(ws: WorkOSStore, membershipId: string): WorkOSRol
 }
 
 /**
- * Take an organization-level role from a membership. A membership always holds at least one
- * role, so one that loses its last role falls back to the default role, as production does for
- * a membership with no other role set.
+ * Write a membership's organization-level roles. A membership always holds at least one role, so
+ * an empty set falls back to the default role, as production does for a membership with no other
+ * role set. A set the membership already holds writes nothing, so it emits no update event.
  */
-function removeOrganizationRole(ws: WorkOSStore, membership: WorkOSOrganizationMembership, slug: string): void {
+function setOrganizationRoles(
+  ws: WorkOSStore,
+  membership: WorkOSOrganizationMembership,
+  slugs: readonly string[],
+): WorkOSOrganizationMembership {
+  const next = orderRoleSlugs(ws, membership.organization_id, slugs.length > 0 ? slugs : [DEFAULT_ROLE_SLUG]);
   const held = membershipRoleSlugs(ws, membership);
-  if (!held.includes(slug)) return;
-  const remaining = held.filter((other) => other !== slug);
-  ws.organizationMemberships.update(
-    membership.id,
-    membershipRoleFields(ws, membership.organization_id, remaining.length > 0 ? remaining : [DEFAULT_ROLE_SLUG]),
-  );
+  if (next.length === held.length && next.every((slug, i) => slug === held[i])) return membership;
+  return ws.organizationMemberships.update(membership.id, membershipRoleFields(ws, membership.organization_id, next))!;
 }
 
 // The default role production creates with every environment.
@@ -295,7 +302,7 @@ function roleAssignmentKey({ role_id, resource_id }: Pick<WorkOSRoleAssignment, 
  * instead. A removal that matches nothing at all is still skipped.
  */
 function assertNotOnlyGroupSourced(ws: WorkOSStore, membershipId: string, removals: RoleAssignmentUpdateEntry[]): void {
-  const assignments = membershipRoleAssignments(ws, membershipId);
+  const assignments = listedRoleAssignments(ws, membershipId);
   for (const entry of removals) {
     const held = assignments.filter((assignment) => roleAssignmentKey(assignment) === roleAssignmentKey(entry));
     if (held.length > 0 && held.every((assignment) => assignment.group_role_assignment_id)) {
@@ -599,11 +606,12 @@ export function authorizationCheckRoutes(ctx: RouteContext): void {
   });
   // Create role assignment
   app.post('/authorization/organization_memberships/:id/role_assignments', async (c) => {
+    // Parsed before the membership is read, so concurrent role writes each start from the latest roles.
+    const body = await parseJsonBody(c);
     const membershipId = c.req.param('id');
     const membership = ws.organizationMemberships.get(membershipId);
     if (!membership) throw notFound('UserOrganizationMembership', membershipId);
 
-    const body = await parseJsonBody(c);
     const roleSlug = body.role_slug as string | undefined;
     // role_id is not part of the production contract, but is accepted for
     // compatibility with earlier emulator releases.
@@ -626,6 +634,25 @@ export function authorizationCheckRoutes(ctx: RouteContext): void {
 
     const resource = resolveResourceTarget(ws, body, membership.organization_id);
 
+    // On the organization's root the role is one the membership itself holds, so the write goes
+    // to the membership and the answer is the assignment the list derives for it.
+    if (resource && isOrganizationRoot(resource)) {
+      // The membership holds slugs, so a role_id whose slug names another role cannot be held.
+      if (resolvePrimaryRole(ws, membership.organization_id, role.slug)?.id !== role.id) {
+        throw notFound('Role', roleRef);
+      }
+      const held = membershipRoleSlugs(ws, membership);
+      const updated = setOrganizationRoles(
+        ws,
+        membership,
+        multipleRolesEnabled(store) ? [...held, role.slug] : [role.slug],
+      );
+      const derived = organizationRoleAssignments(ws, updated).find(
+        (assignment) => assignment.role_slug === role.slug,
+      )!;
+      return c.json(formatRoleAssignment(derived), 201);
+    }
+
     // Production answers a repeated assignment with the one already held, still as a 201.
     const existing = ws.roleAssignments
       .findBy('organization_membership_id', membershipId)
@@ -646,17 +673,27 @@ export function authorizationCheckRoutes(ctx: RouteContext): void {
   });
 
   app.patch('/authorization/organization_memberships/:id/role_assignments', async (c) => {
+    const body = await parseJsonBody(c);
     const membershipId = c.req.param('id');
     const membership = ws.organizationMemberships.get(membershipId);
     if (!membership) throw notFound('UserOrganizationMembership', membershipId);
 
-    const { add, remove } = roleAssignmentUpdateLists(await parseJsonBody(c));
+    const { add, remove } = roleAssignmentUpdateLists(body);
     const resolve = (entry: unknown) => resolveRoleAssignmentUpdateEntry(ws, membership.organization_id, entry);
-    const additions = add.map(resolve);
-    const removals = remove.map(resolve);
-    const toRemove = new Set(removals.map(roleAssignmentKey));
-    assertNoRoleAssignmentUpdateOverlap(additions, toRemove);
-    assertNotOnlyGroupSourced(ws, membershipId, removals);
+    const allAdditions = add.map(resolve);
+    const allRemovals = remove.map(resolve);
+    const toRemove = new Set(allRemovals.map(roleAssignmentKey));
+    assertNoRoleAssignmentUpdateOverlap(allAdditions, toRemove);
+    assertNotOnlyGroupSourced(ws, membershipId, allRemovals);
+
+    // Entries on the organization's root are roles the membership itself holds; the rest are rows.
+    const onRoot = (entry: RoleAssignmentUpdateEntry) =>
+      isOrganizationRoot(ws.authorizationResources.get(entry.resource_id));
+    const rootAdditions = [...new Set(allAdditions.filter(onRoot).map((entry) => entry.role_slug))];
+    const rootRemovals = new Set(allRemovals.filter(onRoot).map((entry) => entry.role_slug));
+    const additions = allAdditions.filter((entry) => !onRoot(entry));
+    const multiple = multipleRolesEnabled(store);
+    if (!multiple && rootAdditions.length > 1) throw multipleRolesNotEnabled();
 
     const assignments = ws.roleAssignments.findBy('organization_membership_id', membershipId);
     const held = new Set(assignments.map(roleAssignmentKey));
@@ -672,6 +709,14 @@ export function authorizationCheckRoutes(ctx: RouteContext): void {
     }
     for (const assignment of assignments) {
       if (toRemove.has(roleAssignmentKey(assignment))) ws.roleAssignments.delete(assignment.id);
+    }
+    if (rootAdditions.length > 0 || rootRemovals.size > 0) {
+      const kept = membershipRoleSlugs(ws, membership).filter((slug) => !rootRemovals.has(slug));
+      setOrganizationRoles(
+        ws,
+        membership,
+        multiple || rootAdditions.length === 0 ? [...kept, ...rootAdditions] : rootAdditions,
+      );
     }
     return c.body(null, 204);
   });
@@ -703,10 +748,10 @@ export function authorizationCheckRoutes(ctx: RouteContext): void {
     return c.body(null, 204);
   });
   app.delete('/authorization/organization_memberships/:id/role_assignments', async (c) => {
+    const body = await parseJsonBody(c);
     const membershipId = c.req.param('id');
     const membership = ws.organizationMemberships.get(membershipId);
     if (!membership) throw notFound('UserOrganizationMembership', membershipId);
-    const body = await parseJsonBody(c);
     if (typeof body.role_slug !== 'string' || !body.role_slug)
       throw validationError('role_slug is required', [{ field: 'role_slug', code: 'required' }]);
     // Production rejects an unknown slug with a 404 but treats "nothing to
@@ -723,8 +768,12 @@ export function authorizationCheckRoutes(ctx: RouteContext): void {
     }
     // On the organization's root, the role is also one the membership itself holds. Match the
     // resolved role, as above: the slug on the membership names the same shadowing role.
-    if (resource?.resource_type_slug === 'organization' && resource.parent_resource_id === null) {
-      removeOrganizationRole(ws, membership, role.slug);
+    if (isOrganizationRoot(resource)) {
+      setOrganizationRoles(
+        ws,
+        membership,
+        membershipRoleSlugs(ws, membership).filter((slug) => slug !== role.slug),
+      );
     }
     return c.body(null, 204);
   });
