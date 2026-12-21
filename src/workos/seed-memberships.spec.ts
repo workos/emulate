@@ -379,4 +379,67 @@ describe('Seeding organization memberships', () => {
       expect(m.roles).toEqual([{ slug: 'admin' }, { slug: 'analyst' }]);
     });
   });
+
+  describe('multipleRoles', () => {
+    const twoRoles = {
+      users: [{ email: 'multi@acme.com' }],
+      organizations: [{ name: 'Acme', memberships: [{ email: 'multi@acme.com', roles: ['admin', 'member'] }] }],
+    };
+
+    it('rejects a non-boolean value', () => {
+      const { valid, errors } = validateSeedConfig({ multipleRoles: 'no' as unknown as boolean });
+      expect([valid, errors.map((e) => [e.path, e.message])]).toEqual([
+        false,
+        [['multipleRoles', 'must be a boolean']],
+      ]);
+    });
+
+    it('rejects a seeded membership with several roles while it is false', () => {
+      const { valid, errors } = validateSeedConfig({ ...twoRoles, multipleRoles: false });
+      expect([valid, errors.map((e) => e.path)]).toEqual([false, ['organizations[0].memberships[0].roles']]);
+    });
+
+    it('accepts one distinct role listed twice while it is false', () => {
+      const { valid } = validateSeedConfig({
+        users: twoRoles.users,
+        organizations: [{ name: 'Acme', memberships: [{ email: 'multi@acme.com', roles: ['admin', 'admin'] }] }],
+        multipleRoles: false,
+      });
+      expect(valid).toBe(true);
+    });
+
+    it('accepts several roles by default and when it is true', () => {
+      expect([
+        validateSeedConfig(twoRoles).valid,
+        validateSeedConfig({ ...twoRoles, multipleRoles: true }).valid,
+      ]).toEqual([true, true]);
+    });
+
+    it('keeps refusing several role_slugs after reset()', async () => {
+      emulator = await createEmulator({
+        port: 0,
+        seed: {
+          multipleRoles: false,
+          users: [{ email: 'multi@acme.com' }],
+          organizations: [{ name: 'Acme Corp', memberships: [{ email: 'multi@acme.com', role: 'member' }] }],
+        },
+      });
+      const refuse = async () => {
+        const m = ((await (await listMemberships(emulator!)).json()) as any).data[0];
+        const res = await fetch(`${emulator!.url}/user_management/organization_memberships/${m.id}`, {
+          method: 'PUT',
+          headers: auth(emulator!.apiKey),
+          body: JSON.stringify({ role_slugs: ['admin', 'member'] }),
+        });
+        return [res.status, ((await res.json()) as any).code];
+      };
+
+      const before = await refuse();
+      emulator.reset();
+      expect([before, await refuse()]).toEqual([
+        [422, 'multiple_roles_not_enabled'],
+        [422, 'multiple_roles_not_enabled'],
+      ]);
+    });
+  });
 });

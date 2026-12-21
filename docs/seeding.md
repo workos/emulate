@@ -155,6 +155,24 @@ follows real time, so a test that wants a genuinely expired token seeds a short 
 waits or moves its clock past `exp` (`setSystemTime` in `bun:test`, fake timers elsewhere); the
 refresh token still exchanges for a fresh access token on the same session.
 
+## Multiple roles
+
+The dashboard's "Multiple roles" environment setting is on by default in the emulator. Turn it off
+to test code against a single-role environment, such as a new one:
+
+```yaml
+multipleRoles: false # default: true
+```
+
+| Value             | Effect                                                                                                                                                                                                                 |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| omitted or `true` | `role_slugs` takes several roles; a role assigned on the organization's resource is added to the membership's roles                                                                                                    |
+| `false`           | `role_slugs` with more than one distinct slug is `422 multiple_roles_not_enabled`; a role assigned on the organization's resource replaces the membership's role; a seeded membership with several roles fails startup |
+| anything else     | startup fails naming `multipleRoles`; `--validate-config` reports it                                                                                                                                                   |
+
+It is part of the seed, so `reset()` restores it with the rest of the data. See
+[Membership role assignments](behavior.md#membership-role-assignments).
+
 ## Organization domains
 
 A domain reaches an organization three ways, and each stores it lowercased:
