@@ -85,7 +85,7 @@ const CASES: readonly EnvelopeCase[] = [
   },
   {
     operation: 'POST /user_management/password_reset',
-    request: post('/user_management/password_reset', { email: 'alice@acme.com' }),
+    request: post('/user_management/password_reset', { email: 'bob@acme.com' }),
   },
   {
     operation: 'GET /user_management/password_reset/{id}',
@@ -224,7 +224,9 @@ describe('response envelope conformance (route bodies vs OpenAPI spec)', () => {
       organizations: [{ name: 'Acme Corp' }],
       // A seeded factor, so the factor list is a non-empty page whatever order the cases run in,
       // and the legacy `/auth/factors/{id}` routes have a factor to read and challenge.
-      users: [{ email: 'alice@acme.com', password: 'secret123', totp: true }],
+      // Bob is only for the password reset create case: a new reset replaces the earlier resets
+      // of its user, and the resets below are for Alice.
+      users: [{ email: 'alice@acme.com', password: 'secret123', totp: true }, { email: 'bob@acme.com' }],
       permissions: [{ slug: 'posts:read', name: 'Read Posts' }],
       roles: [{ slug: 'member', name: 'Member', permissions: ['posts:read'] }],
       // An active connection for the SSO token exchange to authorize against.

@@ -121,12 +121,8 @@ export function organizationRoutes(ctx: RouteContext): void {
     const org = ws.organizations.get(c.req.param('id'));
     if (!org) throw notFound('Organization', c.req.param('id'));
 
-    // An organization's authorized applications are the ones granted by its
-    // members. The spec item carries a `user_id`, so we filter the shared
-    // authorized-applications collection by org membership — mirroring the
-    // user-level endpoint's simplified model.
-    const memberUserIds = new Set(ws.organizationMemberships.findBy('organization_id', org.id).map((m) => m.user_id));
-    const apps = ws.authorizedApplications.all().filter((a) => memberUserIds.has(a.user_id));
+    // Consent belongs to the organization selected at authorization time.
+    const apps = ws.authorizedApplications.findBy('organization_id', org.id);
     return c.json({
       object: 'list',
       data: apps.map(formatAuthorizedApplication),

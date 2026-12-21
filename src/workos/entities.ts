@@ -187,6 +187,8 @@ export interface WorkOSMagicAuth extends Entity, OneTimeCodeState {
   email: string;
   code: string;
   expires_at: string;
+  /** The invitation the code was requested for, accepted when the code is redeemed. Never serialized. */
+  invitation_token: string | null;
 }
 
 export interface WorkOSAuthenticationFactor extends Entity {
@@ -437,6 +439,7 @@ export interface WorkOSCorsOrigin extends Entity {
 export interface WorkOSAuthorizedApplication extends Entity {
   object: 'authorized_application';
   user_id: string;
+  organization_id?: string | null;
   name: string;
   redirect_uri: string;
 }

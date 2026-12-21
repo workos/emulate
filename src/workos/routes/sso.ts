@@ -28,6 +28,7 @@ import type { WorkOSConnection, WorkOSConnectionType } from '../entities.js';
 import type { EventBus } from '../event-bus.js';
 import { STORE_KEY_PREFIXES, STORE_KEYS } from '../constants.js';
 import { renderLoginPage } from '../login-page.js';
+import { publicPath } from '../../public-url.js';
 
 /**
  * The connection types that federate through OAuth rather than SAML. Their names are exactly the
@@ -331,7 +332,7 @@ export function ssoRoutes(ctx: RouteContext): void {
           title: 'SSO Login',
           subtitle: 'Sign in with your corporate identity.',
           emailHint: loginHint ?? undefined,
-          formAction: '/sso/authorize',
+          formAction: publicPath(ctx.baseUrl, '/sso/authorize'),
           hiddenFields,
         }),
       );
@@ -609,11 +610,9 @@ export function ssoRoutes(ctx: RouteContext): void {
    * make a client that needs them pass against the emulator and fail against WorkOS, which is
    * the one outcome an emulator must never produce.
    *
-   * Endpoints are built from the requested origin rather than the configured base URL, because a
-   * document is only useful to whoever fetched it. Reached over host.docker.internal or a LAN
-   * address — both ordinary for the container image — a base-URL document would advertise
-   * localhost, which is precisely the host that caller cannot reach. Production has no such
-   * problem to solve: it builds them from a configured `API_URL`, the only name it answers on.
+   * Endpoints use the public URL when configured, otherwise the requested origin. This leaves
+   * callers on host.docker.internal or a LAN address with endpoints they can reach even without
+   * configuring a public URL. Production builds them from a configured `API_URL`.
    *
    * `issuer` is the exception, and comes from `jwt.authKitIssuer` rather than the origin, because
    * it has to equal the `iss` the emulator mints — a client fetches this document precisely to
@@ -648,13 +647,13 @@ export function ssoRoutes(ctx: RouteContext): void {
       );
     }
 
-    const origin = new URL(c.req.url).origin;
+    const endpointBase = ctx.publicUrl ?? new URL(c.req.url).origin;
     return c.json({
       issuer: jwt.authKitIssuer(clientId),
-      authorization_endpoint: `${origin}/user_management/authorize`,
-      token_endpoint: `${origin}/user_management/authenticate`,
+      authorization_endpoint: `${endpointBase}/user_management/authorize`,
+      token_endpoint: `${endpointBase}/user_management/authenticate`,
       response_types_supported: ['code'],
-      jwks_uri: `${origin}/sso/jwks/${clientId}`,
+      jwks_uri: `${endpointBase}/sso/jwks/${clientId}`,
     });
   });
 

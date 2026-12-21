@@ -62,6 +62,8 @@ The email-change confirm and send endpoints and the waitlist endpoints are not i
 
 `POST /user_management/users`, `PUT /user_management/users/{id}` and `POST /user_management/password_reset/confirm` refuse a password production would refuse, at the settings a new environment is born with: at least 10 characters, at most 72 bytes (bcrypt's limit), not containing the account's email address, and a [zxcvbn](https://github.com/zxcvbn-ts/zxcvbn) score of 3 or more — scored with the same library, dictionaries and keyboard graphs production configures, so the same passwords pass and fail (`correct horse battery staple` passes; `password123` does not). The create and update routes answer `400 password_strength_error` and the reset `400 password_reset_error`, each with an `errors` array naming every broken rule (`password_too_short`, `password_too_long`, `password_contains_email`, `password_too_weak`, and on the reset `password_reset_token_expired`) with production's detail fields (`minimum_length`, `warning`, `suggestions`). The breached-password lookup (`password_pwned`) is not performed: it is off by default in production and needs the network. Seeded `password:` values are written as given, so a seed's `test123` still signs in; only what arrives over the API is checked.
 
+A password reset token lasts 15 minutes. Confirming one sets the password, signs the user out of every session (each emits `session.revoked`), and verifies the email, as production does; a token the emulator never issued is a `404 password_reset_token_not_found`. A user has one password reset at a time, because production keeps one reset token for each user. A new reset replaces the earlier one, and a change of the user's email or password removes it. A replaced or removed token gets the same `404`. The `password_reset_url` has the shape hosted AuthKit emails, `{base}/reset-password?token=…`; production builds it from the AuthKit domain or from the password reset URL set in the dashboard, which the emulator has no counterpart for. Under `--interactive`, a browser opening it gets a hosted reset page that runs the same checks; see [Resetting a password](testing.md#resetting-a-password). Without interactive mode, the legacy `GET /user_management/password_reset/confirm` path requires an API key like any other password-reset lookup.
+
 ### Imported password hashes
 
 `POST /user_management/users` and `PUT /user_management/users/{id}` accept `password_hash` with
@@ -84,8 +86,6 @@ emulator checks a password on its single thread, and at cost 14 one sign-in take
 | `password_salt_position` with a `bcrypt` hash                                                | 422    | `password_salt_position`                        |
 | `password_hash` or `password_hash_type` alone, or a type outside the spec's list             | 422    | `password_hash` / `password_hash_type`          |
 | `firebase-scrypt`, `ssha`, `ssha256`, `scrypt`, `pbkdf2`, `argon2` (production accepts them) | 422    | `password_hash_type` (emulator-only refusal)    |
-
-A password reset token lasts 15 minutes. Confirming one sets the password, signs the user out of every session (each emits `session.revoked`), and verifies the email, as production does; a token the emulator never issued is a `404 password_reset_token_not_found`.
 
 ## Authentication
 
@@ -121,7 +121,7 @@ curl -X POST http://localhost:4100/user_management/authenticate \
   -d '{"client_id":"client_...","client_secret":"sk_test_default","grant_type":"urn:workos:oauth:grant-type:organization-selection","pending_authentication_token":"pending_...","organization_id":"org_..."}'
 ```
 
-Only `active` memberships count — an unaccepted invitation or a deactivated member is never selected. Passing `invitation_token` to the `authorization_code`, `password`, or Magic Auth grants accepts the invitation as part of the login, joining the user to the invited organization and scoping the session to it, so there is no selection step; a token that is unknown, expired, or already used is rejected with `invitation_invalid`, and one addressed to somebody else with `invitation_cannot_be_used_for_email`. Once a session exists, only an explicit `organization_id` on a refresh (`switchToOrganization`) moves it between organizations — and only into one the user is an active member of. A refresh naming an organization the user does not belong to, or belongs to inactively, answers `{"error": "organization_membership_not_found", "error_description": "User is not a member of the organization."}`; one naming an organization that does not exist answers `organization_not_found`. Neither rotates the token, and a switch that succeeds mints the membership's `role`, `roles` and `permissions` the way a fresh login would.
+Only `active` memberships count — an unaccepted invitation or a deactivated member is never selected. Passing `invitation_token` to the `authorization_code`, `password`, or Magic Auth grants accepts the invitation as part of the login, joining the user to the invited organization and scoping the session to it, so there is no selection step; a token that is unknown, expired, or already used is rejected with `invitation_invalid`, and one addressed to somebody else with `invitation_cannot_be_used_for_email`. A Magic Auth code can carry the token from its creation instead (see "Magic Auth doubles as sign-up"). Once a session exists, only an explicit `organization_id` on a refresh (`switchToOrganization`) moves it between organizations — and only into one the user is an active member of. A refresh naming an organization the user does not belong to, or belongs to inactively, answers `{"error": "organization_membership_not_found", "error_description": "User is not a member of the organization."}`; one naming an organization that does not exist answers `organization_not_found`. Neither rotates the token, and a switch that succeeds mints the membership's `role`, `roles` and `permissions` the way a fresh login would.
 
 A `pending_authentication_token` is good only for the step that issued it, as in production: one from `organization_selection_required` finishes on the organization-selection grant, one from `mfa_challenge` on the `mfa-totp` grant, and one from `email_verification_required` on the email-verification grant. Spending it on another answers `400` with the bare `{"message": "The pending_authentication_token is not valid for this request."}` — no `code`, which is what production sends — and leaves the token unspent for the right grant, so a challenge cannot be skipped by taking its token to the organization-selection step. The `mfa-totp` grant also refuses a challenge that belongs to a different user than the token, with `{"code": "user_mismatch", …}`.
 
@@ -243,6 +243,17 @@ A missing parameter is neither: production validates the body before any grant r
 ### Magic Auth doubles as sign-up
 
 `POST /user_management/magic_auth` creates the user when the email has none, so a sign-up flow needs no separate `POST /user_management/users` first. Production does the same at code-creation time rather than at authenticate: the 201 already carries a `user_id`, the user is immediately listable with `email_verified: false`, and the email it sends uses the "Sign up" template.
+
+`POST /user_management/magic_auth` also takes an `invitation_token`. Redeeming the code then joins the user to the invited organization and scopes the session to it, with no token on the authenticate request. The token is resolved before the user is created, so a refused one leaves no account and does not retire an earlier code. Refusals are OAuth-shaped (`{"error", "error_description"}`), unlike the authenticate grant's `{code, message}`:
+
+| Condition                                                               | Status | `error`                               |
+| ----------------------------------------------------------------------- | ------ | ------------------------------------- |
+| Token unknown, expired, revoked or already accepted                     | 400    | `invitation_invalid`                  |
+| Invitation issued for a different address (compared case-insensitively) | 400    | `invitation_cannot_be_used_for_email` |
+
+Production gives both errors on this route, but the OpenAPI spec lists only `invitation_invalid` for it. The spec also types `invitation_token` as a string, while production reads `null` as no token. `test/spec-conformance/baseline.txt` records the two differences.
+
+The invitation stays `pending` until the code is redeemed, as in production, so a second code can be requested with the same token. Redemption accepts only an invitation that is still pending. If the invitation is revoked, expired or accepted after the code is created, the code still signs the user in, with no organization from the invitation. A token on the authenticate request takes precedence, and a code requested without a token carries none. The token is not part of the magic auth response or the `magic_auth.created` event.
 
 Redeeming a Magic Auth code sets `email_verified` to `true`, matching the live authenticate response for the same flow. This applies to **any** user who was not already verified, not only ones the endpoint just created, so a fixture seeded `email_verified: false` comes back verified after its first Magic Auth login.
 
@@ -536,6 +547,11 @@ and `/authorize` applies its `account_display_name` on connect (omitted keeps th
 clears it). `config` is not stored.
 
 ## Applications
+
+Authorized applications carry the `organization_id` selected when the user granted consent,
+or `null` for a grant without an organization. The organization list includes only grants for
+that organization. The user list includes all of the user's grants unless filtered by
+`organization_id`. An unknown organization ID returns `404`.
 
 A redirect URI is stored as a bare string, so `default` is accepted on create and update but always
 reported as `false`. `uses_pkce` and `is_first_party` are stored and reported; `uses_pkce` makes a

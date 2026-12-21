@@ -16,6 +16,7 @@ import { WEBHOOK_RETRY_CONFIG_KEY, type EventBus } from './workos/event-bus.js';
 import { normalizeRedirectHosts } from './workos/helpers.js';
 import { serve } from '@hono/node-server';
 import { parseJsonBody } from './core/index.js';
+import { normalizePublicUrl } from './public-url.js';
 
 export interface ErrorHookSeedConfig {
   method: string;
@@ -67,15 +68,25 @@ export interface EmulatorOptions {
   seed?: EmulatorSeedConfig;
   /**
    * Base the `iss` claim is built from, and the base of the OIDC issuer discovery advertises.
-   * Defaults to the emulator's own URL, which changes with the port. Pin it to the URL your real
-   * WorkOS environment issues from so a verifier comparing `iss` against a constant needs no
-   * test-only branch. The verifier must still fetch JWKS from the emulator.
+   * Defaults to `publicUrl`, or else the emulator's own URL, which changes with the port. Pin it
+   * to the URL your real WorkOS environment issues from so a verifier comparing `iss` against a
+   * constant needs no test-only branch. The verifier must still fetch JWKS from the emulator.
    *
    * Not the whole claim: an AuthKit access token carries `{issuer}/user_management/{client_id}`,
    * as production does. Only the M2M, SSO, widget and OAuth-server (`/oauth2/token`) tokens carry
    * the bare value, and the latter's discovery documents advertise it as `issuer`.
    */
   issuer?: string;
+  /**
+   * The URL a browser or another service reaches the emulator at, when that is not the one it
+   * binds to: a container behind a proxy or an ingress, say. Every link the emulator mints —
+   * `password_reset_url`, `accept_invitation_url`, the device `verification_uri`, the SSO
+   * `logout_url` — is built from it instead of `http://localhost:{port}`, and so is the default
+   * `iss` (`issuer` still wins). Must be an absolute http(s) URL; a trailing slash is dropped. A
+   * path is kept, and a proxy serving the emulator under it must strip it before forwarding.
+   * `Emulator.url` stays the bound URL.
+   */
+  publicUrl?: string;
   /**
    * Pinned RSA signing key. By default the emulator generates one at startup, so its JWKS
    * — and every token signed against it — is invalidated by a restart. Pin the key to keep
@@ -142,7 +153,10 @@ export interface WebhookDeadLetter {
 }
 
 export interface Emulator {
+  /** The URL the emulator is bound to. */
   url: string;
+  /** The `publicUrl` option as links are built from it, when one was given. */
+  publicUrl?: string;
   port: number;
   apiKey: string;
   store: Store;
@@ -162,7 +176,8 @@ export async function createEmulator(options: EmulatorOptions = {}): Promise<Emu
   // Falsy (including an empty string) falls back to the loopback default rather than
   // binding all interfaces, so a stray `--host=` can't silently re-expose the server.
   const hostname = options.hostname || '127.0.0.1';
-  const baseUrl = `http://localhost:${port}`;
+  // Validated before anything binds, so a bad value fails the boot without holding the port.
+  const publicUrl = options.publicUrl === undefined ? undefined : normalizePublicUrl(options.publicUrl, 'publicUrl');
 
   // `apiKeys` may be the legacy auth allow-list map or an array of API key resources.
   // - map form: use it as the allow-list.
@@ -181,11 +196,12 @@ export async function createEmulator(options: EmulatorOptions = {}): Promise<Emu
   const { app, store, jwt, ctx } = createServer(workosPlugin, {
     port,
     requestsPerMinute: options.requestsPerMinute,
-    baseUrl,
+    baseUrl: publicUrl,
     apiKeys,
     issuer: options.issuer,
     signingKey: options.signingKey,
   });
+  ctx.publicUrl = publicUrl;
 
   validateWebhookRetryConfig(options.webhookRetryConfig);
   // Taken now, because store.reset() drops the store's reference to it, and close() after a
@@ -294,9 +310,13 @@ export async function createEmulator(options: EmulatorOptions = {}): Promise<Emu
   const secondaryServer =
     !options.hostname && hostname === '127.0.0.1' ? await listen('::1', actualPort).catch(() => undefined) : undefined;
 
-  // Update JWT issuer to reflect the actual bound URL (matters when port: 0). A pinned
-  // issuer is left alone — the whole point is that it does not move with the port.
-  if (!options.issuer) jwt.issuer = url;
+  // The base every link is minted from: the public URL when one was given, otherwise the bound
+  // URL (which matters when port: 0).
+  const linkBaseUrl = publicUrl ?? url;
+
+  // Update JWT issuer to reflect that base. A pinned issuer is left alone — the whole point is
+  // that it does not move with the port.
+  if (!options.issuer) jwt.issuer = linkBaseUrl;
 
   const closeServers = (): Promise<void> => {
     const closeOne = (server: ReturnType<typeof serve>) =>
@@ -307,13 +327,13 @@ export async function createEmulator(options: EmulatorOptions = {}): Promise<Emu
     return Promise.all(servers.map(closeOne)).then(() => undefined);
   };
 
-  // Reflect the actual bound URL on the route context too (matters when port: 0), so
-  // per-request URLs like the device verification_uri and SSO logout_url resolve to a
-  // reachable address instead of the pre-bind http://localhost:0. Seed afterward so seeded
-  // invitation accept_invitation_urls are baked with the bound port as well.
-  ctx.baseUrl = url;
+  // Reflect the link base on the route context too (matters when port: 0), so per-request
+  // URLs like the device verification_uri and SSO logout_url resolve to a reachable address
+  // instead of the pre-bind http://localhost:0. Seed afterward so seeded invitation
+  // accept_invitation_urls are baked with the same base as well.
+  ctx.baseUrl = linkBaseUrl;
   try {
-    seedFn(url);
+    seedFn(linkBaseUrl);
   } catch (error) {
     // The listeners are already bound, and the caller never receives the `close()` that
     // would release them: a seed that fails the boot must not leave the port held by a
@@ -326,6 +346,7 @@ export async function createEmulator(options: EmulatorOptions = {}): Promise<Emu
 
   return {
     url,
+    ...(publicUrl ? { publicUrl } : {}),
     port: actualPort,
     apiKey: primaryApiKey,
     store,
@@ -348,7 +369,7 @@ export async function createEmulator(options: EmulatorOptions = {}): Promise<Emu
       Object.assign(apiKeys, initialApiKeys);
       store.setData(STORE_KEYS.apiKeyMap, apiKeys);
       applyOptionData();
-      seedFn(url);
+      seedFn(linkBaseUrl);
       // Note: EventBus is not re-registered after reset because Hono's router
       // cannot be modified after it's built. Route-level authentication events
       // will not work after reset. This is acceptable for test scenarios where

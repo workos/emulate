@@ -4,6 +4,8 @@ export interface LoginPageOptions {
   emailHint?: string;
   formAction: string;
   hiddenFields: Record<string, string>;
+  /** A notice shown above the form, e.g. after a password reset; plain text. */
+  notice?: string;
   /**
    * Accounts to offer beneath the email field, collapsed behind a disclosure. Every user the
    * emulator holds, not only the seeded ones: a user created through the API mid-session appears
@@ -95,7 +97,7 @@ export function renderOAuthErrorPage(options: { error: string; description?: str
 }
 
 export function renderLoginPage(options: LoginPageOptions): string {
-  const { title, subtitle, emailHint, formAction, hiddenFields, users } = options;
+  const { title, subtitle, emailHint, formAction, hiddenFields, users, notice } = options;
 
   const hiddenInputs = renderHiddenInputs(hiddenFields);
 
@@ -138,6 +140,7 @@ ${accounts
     .badge{display:inline-block;background:#6366f1;color:#fff;font-size:11px;font-weight:600;padding:3px 8px;border-radius:4px;margin-bottom:16px;letter-spacing:.5px}
     h1{font-size:22px;font-weight:600;margin-bottom:8px}
     .sub{color:#6b7280;font-size:14px;margin-bottom:24px}
+    .notice{background:#eef2ff;border:1px solid #c7d2fe;color:#3730a3;border-radius:6px;padding:10px 12px;font-size:13px;margin-bottom:16px}
     label{display:block;font-size:14px;font-weight:500;margin-bottom:6px}
     input[type="email"]{width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:6px;font-size:14px;outline:none}
     input[type="email"]:focus{border-color:#6366f1;box-shadow:0 0 0 3px rgba(99,102,241,.1)}
@@ -164,7 +167,7 @@ ${accounts
   <div class="card">
     <div class="badge">WORKOS EMULATE</div>
     <h1>${esc(title)}</h1>
-    <p class="sub">${esc(subtitle ?? 'Enter your email to continue.')}</p>
+    <p class="sub">${esc(subtitle ?? 'Enter your email to continue.')}</p>${notice ? `\n    <p class="notice" role="status">${esc(notice)}</p>` : ''}
     <form method="POST" action="${esc(formAction)}">
         ${hiddenInputs}
         <label for="email">Email</label>
@@ -259,6 +262,8 @@ export interface PasswordPageOptions {
   hiddenFields: Record<string, string>;
   /** Where "Use a different account" leads: the email page, with the same authorize parameters. */
   backHref: string;
+  /** Where "Reset password" leads: the reset-password page, with the same authorize parameters. */
+  resetHref: string;
   /** Shown above the field after a failed attempt. */
   error?: string;
 }
@@ -274,7 +279,7 @@ export interface PasswordPageOptions {
  * has succeeded. No JavaScript, like the other pages, so a plain form POST is the whole protocol.
  */
 export function renderPasswordPage(options: PasswordPageOptions): string {
-  const { email, formAction, hiddenFields, backHref, error } = options;
+  const { email, formAction, hiddenFields, backHref, resetHref, error } = options;
 
   const hiddenInputs = renderHiddenInputs(hiddenFields);
   const alert = error ? `\n    <p class="error" role="alert">${esc(error)}</p>` : '';
@@ -299,6 +304,7 @@ export function renderPasswordPage(options: PasswordPageOptions): string {
         <input type="password" class="field" id="password" name="password" required autofocus autocomplete="current-password"${error ? ' aria-invalid="true"' : ''}>
         <button type="submit">Continue</button>
     </form>
+    <a class="switch" href="${esc(resetHref)}">Reset password</a>
     <a class="switch" href="${esc(backHref)}">Use a different account</a>
   </div>
 </body>
@@ -418,4 +424,123 @@ const STEP_PAGE_STYLE = `
     button{width:100%;padding:10px;background:#6366f1;color:#fff;border:none;border-radius:6px;font-size:14px;font-weight:500;cursor:pointer;margin-top:16px}
     button:hover{background:#4f46e5}
     .switch{display:block;margin-top:20px;font-size:13px;color:#6b7280;text-align:center;text-decoration:none}
-    .switch:hover{color:#111827;text-decoration:underline}`;
+    .switch:hover{color:#111827;text-decoration:underline}
+    label.next{margin-top:16px}`;
+
+export interface ResetPasswordPageOptions {
+  /** The reset token from the link, carried in a hidden field to the form's POST. */
+  token: string;
+  formAction: string;
+  /** Who the reset is for, shown read-only so it is clear whose password changes. */
+  email?: string;
+  /** Shown above the field after a refused attempt. */
+  error?: string;
+}
+
+/**
+ * The page a `password_reset_url` opens under `--interactive`: the new password twice, with hosted
+ * AuthKit's field names and labels. A refused password re-renders the page with the reason inline,
+ * as the password page does for a wrong one.
+ */
+export function renderResetPasswordPage(options: ResetPasswordPageOptions): string {
+  const { token, formAction, email, error } = options;
+  const alert = error ? `\n    <p class="error" role="alert">${esc(error)}</p>` : '';
+  const lead = email ? `Choose a new password for <strong>${esc(email)}</strong>.` : 'Choose a new password.';
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reset your password — WorkOS Emulate</title>
+  <style>${STEP_PAGE_STYLE}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">WORKOS EMULATE</div>
+    <h1>Reset your password</h1>
+    <p class="sub">${lead}</p>${alert}
+    <form method="POST" action="${esc(formAction)}">
+        ${renderHiddenInputs({ token })}
+        <label for="new_password">New password</label>
+        <input type="password" class="field" id="new_password" name="new_password" required autofocus autocomplete="new-password"${error ? ' aria-invalid="true"' : ''}>
+        <label for="password_match" class="next">Confirm new password</label>
+        <input type="password" class="field" id="password_match" name="password_match" required autocomplete="new-password"${error ? ' aria-invalid="true"' : ''}>
+        <button type="submit">Continue</button>
+    </form>
+  </div>
+</body>
+</html>`;
+}
+
+export interface RequestResetPageOptions {
+  /** Pre-fills the field: the address the sign-in already had, when it came from there. */
+  emailHint?: string;
+  formAction: string;
+  /** The authorize parameters of the sign-in it came from, carried so the user can get back to it. */
+  hiddenFields: Record<string, string>;
+  /** Where "Back to sign in" leads, when the page came from a sign-in. */
+  backHref?: string;
+}
+
+/** The page "Reset password" leads to: the address to send a reset link to, labelled as hosted AuthKit labels it. */
+export function renderRequestResetPage(options: RequestResetPageOptions): string {
+  const { emailHint, formAction, hiddenFields, backHref } = options;
+  const back = backHref ? `\n    <a class="switch" href="${esc(backHref)}">Back to sign in</a>` : '';
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Reset your password — WorkOS Emulate</title>
+  <style>${STEP_PAGE_STYLE}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">WORKOS EMULATE</div>
+    <h1>Reset your password</h1>
+    <p class="sub">Enter your email and we will send you instructions to reset your password.</p>
+    <form method="POST" action="${esc(formAction)}">
+        ${renderHiddenInputs(hiddenFields)}
+        <label for="email">Email</label>
+        <input type="email" class="field" id="email" name="email" value="${esc(emailHint ?? '')}" required autofocus autocomplete="email">
+        <button type="submit">Send reset instructions</button>
+    </form>${back}
+  </div>
+</body>
+</html>`;
+}
+
+export interface MessagePageOptions {
+  title: string;
+  message: string;
+  /** A way onward, e.g. back to sign in. Omitted when the page has nowhere sensible to send the user. */
+  link?: { href: string; label: string };
+}
+
+/** A card with a title, a sentence and an optional link: the end of the password reset pages. */
+export function renderMessagePage(options: MessagePageOptions): string {
+  const { title, message, link } = options;
+  const onward = link ? `\n    <a class="switch" href="${esc(link.href)}">${esc(link.label)}</a>` : '';
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>${esc(title)} — WorkOS Emulate</title>
+  <style>${STEP_PAGE_STYLE}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">WORKOS EMULATE</div>
+    <h1>${esc(title)}</h1>
+    <p class="sub">${esc(message)}</p>${onward}
+  </div>
+</body>
+</html>`;
+}

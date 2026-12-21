@@ -48,6 +48,30 @@ describe('User feature routes', () => {
       const list = await json(res);
       expect(list.data).toHaveLength(1);
       expect(list.data[0].name).toBe('Test App');
+      expect(list.data[0].organization_id).toBeNull();
+    });
+
+    it('filters authorized applications by both user and organization', async () => {
+      const user = await createUser('scoped@test.com');
+      const other = await createUser('other@test.com');
+      const org = await json(await req('/organizations', { method: 'POST', body: JSON.stringify({ name: 'Acme' }) }));
+      const ws = getWorkOSStore(store);
+      const grant = {
+        object: 'authorized_application' as const,
+        user_id: user.id,
+        name: 'Test App',
+        redirect_uri: 'http://localhost:3000/callback',
+      };
+      const scoped = ws.authorizedApplications.insert({ ...grant, organization_id: org.id });
+      ws.authorizedApplications.insert({ ...grant, organization_id: null });
+      ws.authorizedApplications.insert({ ...grant, user_id: other.id, organization_id: org.id });
+
+      const path = `/user_management/users/${user.id}/authorized_applications`;
+      expect((await json(await req(path))).data).toHaveLength(2);
+      const res = await req(`${path}?organization_id=${org.id}`);
+      expect(res.status).toBe(200);
+      expect((await json(res)).data).toEqual([expect.objectContaining({ id: scoped.id, organization_id: org.id })]);
+      expect((await req(`${path}?organization_id=org_missing`)).status).toBe(404);
     });
 
     it('deletes an authorized application', async () => {

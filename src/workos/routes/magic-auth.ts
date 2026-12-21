@@ -1,6 +1,13 @@
-import { type RouteContext, notFound, parseJsonBody, WorkOSApiError } from '../../core/index.js';
+import { type RouteContext, notFound, parseJsonBody, OauthApiError, WorkOSApiError } from '../../core/index.js';
 import { getWorkOSStore } from '../store.js';
-import { formatMagicAuth, findUserByEmail, issueMagicAuthCode, requireEmailString } from '../helpers.js';
+import {
+  emailsMatch,
+  findPendingInvitation,
+  formatMagicAuth,
+  findUserByEmail,
+  issueMagicAuthCode,
+  requireEmailString,
+} from '../helpers.js';
 
 export function magicAuthRoutes(ctx: RouteContext): void {
   const { app, store } = ctx;
@@ -22,6 +29,28 @@ export function magicAuthRoutes(ctx: RouteContext): void {
     const email = requireEmailString(body.email, { requireShape: true });
     if (!email) {
       throw new WorkOSApiError(400, 'email is required', 'invalid_request');
+    }
+
+    // An invitation_token is resolved before the user is created: a bad one leaves no account
+    // behind and does not retire an earlier code. It is accepted when the code is redeemed.
+    const token = body.invitation_token ?? null;
+    if (token !== null && typeof token !== 'string') {
+      throw new WorkOSApiError(400, 'invitation_token must be a string', 'invalid_request');
+    }
+    const invitation = token === null ? null : findPendingInvitation(ws, token);
+    if (token !== null && !invitation) {
+      throw new OauthApiError(
+        400,
+        'invitation_invalid',
+        'The invitation is invalid, expired, or has already been accepted',
+      );
+    }
+    if (invitation && !emailsMatch(invitation.email, email)) {
+      throw new OauthApiError(
+        400,
+        'invitation_cannot_be_used_for_email',
+        'The invitation was issued for a different email address',
+      );
     }
 
     // Magic Auth doubles as sign-up: production creates the user at code-creation
@@ -49,7 +78,7 @@ export function magicAuthRoutes(ctx: RouteContext): void {
 
     // The newest code is the only one the magic-auth grant will compare against, so this
     // retires any earlier code for the user, as production does.
-    const ma = issueMagicAuthCode(ws, user);
+    const ma = issueMagicAuthCode(ws, user, invitation?.token ?? null);
 
     return c.json(formatMagicAuth(ma), 201);
   });

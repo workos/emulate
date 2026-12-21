@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import chalk from 'chalk';
 import { parse as parseYaml } from 'yaml';
 import { createEmulator, type EmulatorSeedConfig } from './index.js';
+import { normalizePublicUrl } from './public-url.js';
 import { checkForUpdates, isEnabledEnvironmentValue, shouldCheckForUpdates } from './version-check.js';
 import { VERSION } from './version.js';
 import { validateSeedConfig, formatValidationErrors } from './workos/config-validator.js';
@@ -18,6 +19,7 @@ interface CliArgs {
   signingKey?: string;
   kid?: string;
   issuer?: string;
+  publicUrl?: string;
   redirectHosts?: string[];
   json: boolean;
   help: boolean;
@@ -36,7 +38,8 @@ const VALUE_FLAGS = [
   ['--signing-key', 'signingKey'],
   ['--kid', 'kid'],
   ['--issuer', 'issuer'],
-] as const satisfies ReadonlyArray<readonly [string, 'signingKey' | 'kid' | 'issuer']>;
+  ['--public-url', 'publicUrl'],
+] as const satisfies ReadonlyArray<readonly [string, 'signingKey' | 'kid' | 'issuer' | 'publicUrl']>;
 
 function printHelp(): void {
   console.log(`Usage: workos-emulate [options]
@@ -53,9 +56,14 @@ Options:
                       it a key is generated at startup, so the published JWKS changes on
                       every restart. Pin it to keep the JWKS stable.
   --kid <id>          Key id to advertise in the JWKS (default: derived from the key)
-  --issuer <url>      Base the "iss" claim is built from (default: the emulator's own URL).
-                      An AuthKit token carries <url>/user_management/<client_id>, as
-                      production does; M2M, SSO and widget tokens carry <url> itself.
+  --issuer <url>      Base the "iss" claim is built from (default: --public-url, else the
+                      emulator's own URL). An AuthKit token carries
+                      <url>/user_management/<client_id>, as production does; M2M, SSO and
+                      widget tokens carry <url> itself.
+  --public-url <url>  URL the emulator is reached at from outside, e.g. behind a proxy or an
+                      ingress. Links the emulator mints (password_reset_url,
+                      accept_invitation_url, verification_uri, logout_url) are built from it
+                      instead of http://localhost:<port>.
   --redirect-hosts <hosts>
                       Comma-separated hosts a redirect_uri may point at, on top of localhost
                       (always allowed). Use for test environments with production-like
@@ -85,6 +93,7 @@ Environment:
   WORKOS_EMULATE_SIGNING_KEY=<path>      Same as --signing-key
   WORKOS_EMULATE_KID=<id>                Same as --kid
   WORKOS_EMULATE_ISSUER=<url>            Same as --issuer
+  WORKOS_EMULATE_PUBLIC_URL=<url>        Same as --public-url
   WORKOS_EMULATE_REDIRECT_HOSTS=<hosts>  Same as --redirect-hosts
   WORKOS_EMULATE_REQUESTS_PER_MINUTE=<n> Same as --requests-per-minute
   WORKOS_EMULATE_WEBHOOK_MAX_RETRIES=<n> Same as --webhook-max-retries
@@ -314,11 +323,12 @@ function autoDetectSeedFile(): EmulatorSeedConfig | undefined {
   return undefined;
 }
 
-function printBanner(emulator: { url: string; apiKey: string }): void {
+function printBanner(emulator: { url: string; publicUrl?: string; apiKey: string }): void {
   console.log();
   console.log(chalk.bold('  WorkOS Emulator'));
   console.log();
   console.log(`  ${chalk.dim('URL:')}      ${emulator.url}`);
+  if (emulator.publicUrl) console.log(`  ${chalk.dim('Public:')}   ${emulator.publicUrl}`);
   console.log(`  ${chalk.dim('API Key:')}  ${emulator.apiKey}`);
   console.log(`  ${chalk.dim('Health:')}   ${emulator.url}/health`);
   console.log();
@@ -361,6 +371,11 @@ async function main(): Promise<void> {
   const signingKeyPath = argv.signingKey ?? process.env.WORKOS_EMULATE_SIGNING_KEY;
   const kid = argv.kid ?? process.env.WORKOS_EMULATE_KID;
   const issuer = argv.issuer ?? process.env.WORKOS_EMULATE_ISSUER;
+  const publicUrlValue = argv.publicUrl ?? process.env.WORKOS_EMULATE_PUBLIC_URL;
+  // Validated here too, so a bad value fails naming the flag or variable it came from.
+  const publicUrl = publicUrlValue
+    ? normalizePublicUrl(publicUrlValue, argv.publicUrl ? '--public-url' : 'WORKOS_EMULATE_PUBLIC_URL')
+    : undefined;
   const allowedRedirectHosts = argv.redirectHosts ?? splitHosts(process.env.WORKOS_EMULATE_REDIRECT_HOSTS ?? '');
   const requestsPerMinuteEnv = process.env.WORKOS_EMULATE_REQUESTS_PER_MINUTE;
   const requestsPerMinute =
@@ -388,6 +403,7 @@ async function main(): Promise<void> {
     hostname: argv.host,
     seed: seedConfig,
     issuer,
+    publicUrl,
     signingKey: signingKeyPath || kid ? { privateKey: readSigningKey(signingKeyPath), kid } : undefined,
     allowedRedirectHosts,
     webhookRetryConfig:
@@ -401,6 +417,7 @@ async function main(): Promise<void> {
     console.log(
       JSON.stringify({
         url: emulator.url,
+        ...(emulator.publicUrl ? { publicUrl: emulator.publicUrl } : {}),
         port: emulator.port,
         apiKey: emulator.apiKey,
         health: `${emulator.url}/health`,

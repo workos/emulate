@@ -111,6 +111,7 @@ workos-emulate --interactive-password # ...and ask for a password after the emai
 workos-emulate --hide-accounts        # ...with only the email field, no account list
 workos-emulate --signing-key ci-key.pem --issuer https://api.workos.com  # stable JWKS and iss
 workos-emulate --redirect-hosts app.example.test  # allow a non-localhost redirect_uri
+workos-emulate --public-url https://workos.dev.example.test  # build minted links from the URL clients reach
 workos-emulate --requests-per-minute 10000  # widen the per-key request budget (default 1000)
 workos-emulate --webhook-max-retries 6 --webhook-max-retry-delay-ms 60000  # retry failed webhooks longer
 workos-emulate --version
@@ -127,13 +128,13 @@ invocations never perform it.
 
 ## Documentation
 
-| Guide                                        | What it covers                                                                                    |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| [Testing with the emulator](docs/testing.md) | The Node API, other languages, webhooks and events, error hooks, interactive login pages for E2E  |
-| [Seed data](docs/seeding.md)                 | The config file: users, organizations, connections, M2M apps, directories, flags, agents and more |
-| [Production parity](docs/behavior.md)        | What each route accepts and refuses, and where the emulator knowingly differs from production     |
-| [Tokens, keys and redirects](docs/tokens.md) | JWT templates, a stable signing key and issuer, OIDC discovery, allowed redirect hosts            |
-| [Supported features](SUPPORTED.md)           | The generated endpoint coverage matrix                                                            |
+| Guide                                        | What it covers                                                                                     |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| [Testing with the emulator](docs/testing.md) | The Node API, other languages, webhooks and events, error hooks, interactive login pages for E2E   |
+| [Seed data](docs/seeding.md)                 | The config file: users, organizations, connections, M2M apps, directories, flags, agents and more  |
+| [Production parity](docs/behavior.md)        | What each route accepts and refuses, and where the emulator knowingly differs from production      |
+| [Tokens, keys and redirects](docs/tokens.md) | JWT templates, a stable signing key and issuer, OIDC discovery, allowed redirect hosts, public URL |
+| [Supported features](SUPPORTED.md)           | The generated endpoint coverage matrix                                                             |
 
 ## Security
 

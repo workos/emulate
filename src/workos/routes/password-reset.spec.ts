@@ -82,12 +82,11 @@ describe('Password reset routes', () => {
     expect(reset.id).toMatch(/^password_reset_/);
     expect(reset.user_id).toBe(user.id);
     expect(reset.email).toBe('reset@test.com');
-    expect(reset.password_reset_token).toMatch(/^[0-9a-f]{32}$/);
+    // The shape of production's token: `generateToken('base62', 25)`.
+    expect(reset.password_reset_token).toMatch(/^[0-9A-Za-z]{25}$/);
     // The link points at the emulator (the test server's base URL) and carries the token under
     // the `token` query parameter the confirm endpoint documents.
-    expect(reset.password_reset_url).toBe(
-      `http://localhost:0/user_management/password_reset/confirm?token=${reset.password_reset_token}`,
-    );
+    expect(reset.password_reset_url).toBe(`http://localhost:0/reset-password?token=${reset.password_reset_token}`);
     expect(Object.keys(reset).sort()).toEqual([
       'created_at',
       'email',
@@ -109,9 +108,7 @@ describe('Password reset routes', () => {
 
     await post('/user_management/users', { email: 'slash@test.com' });
     const reset = await json(await post('/user_management/password_reset', { email: 'slash@test.com' }));
-    expect(reset.password_reset_url).toBe(
-      `http://localhost:0/user_management/password_reset/confirm?token=${reset.password_reset_token}`,
-    );
+    expect(reset.password_reset_url).toBe(`http://localhost:0/reset-password?token=${reset.password_reset_token}`);
   });
 
   it('returns the same shape when fetched by id', async () => {
@@ -187,6 +184,30 @@ describe('Password reset routes', () => {
     const ttl = new Date(reset.expires_at).getTime() - new Date(reset.created_at).getTime();
     expect(ttl).toBeGreaterThan(14 * 60 * 1000);
     expect(ttl).toBeLessThanOrEqual(15 * 60 * 1000);
+  });
+
+  it('replaces the earlier reset of the same user, as production keeps one token for each user', async () => {
+    const { reset: first } = await createUserAndRequestReset();
+    await req('/user_management/users', { method: 'POST', body: JSON.stringify({ email: 'other@test.com' }) });
+    const requestReset = async (email: string) =>
+      json(await req('/user_management/password_reset', { method: 'POST', body: JSON.stringify({ email }) }));
+    const confirm = (token: string) =>
+      req('/user_management/password_reset/confirm', {
+        method: 'POST',
+        body: JSON.stringify({ token, new_password: 'an even better passphrase' }),
+      });
+    const other = await requestReset('other@test.com');
+    const second = await requestReset('reset@test.com');
+
+    expect(second.id).not.toBe(first.id);
+    expect((await req(`/user_management/password_reset/${first.id}`)).status).toBe(404);
+    const replaced = await confirm(first.password_reset_token);
+    expect(replaced.status).toBe(404);
+    expect((await json(replaced)).code).toBe('password_reset_token_not_found');
+
+    // The reset of the other user stays, and the new reset sets the password.
+    expect((await req(`/user_management/password_reset/${other.id}`)).status).toBe(200);
+    expect((await confirm(second.password_reset_token)).status).toBe(200);
   });
 
   it('reports an expired token inside password_reset_error', async () => {

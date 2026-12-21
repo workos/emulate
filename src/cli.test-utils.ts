@@ -9,6 +9,8 @@ const CLI = new URL('./cli.ts', import.meta.url).pathname;
 /** What `--json` prints on startup. */
 export interface CliStartup {
   url: string;
+  /** Present only when a public URL was configured. */
+  publicUrl?: string;
   port: number;
   apiKey: string;
   health: string;

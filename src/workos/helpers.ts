@@ -407,8 +407,10 @@ export function formatPasswordReset(pr: WorkOSPasswordReset): Record<string, unk
   return formatEntity(pr, { exclude: PASSWORD_RESET_EXCLUDE });
 }
 
+const MAGIC_AUTH_EXCLUDE = new Set([...ONE_TIME_CODE_EXCLUDE, 'invitation_token']);
+
 export function formatMagicAuth(ma: WorkOSMagicAuth): Record<string, unknown> {
-  return formatEntity(ma, { exclude: ONE_TIME_CODE_EXCLUDE });
+  return formatEntity(ma, { exclude: MAGIC_AUTH_EXCLUDE });
 }
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -570,6 +572,16 @@ export function linkOAuthIdentity(ws: WorkOSStore, userId: string, provider: str
 
 export function generateVerificationToken(): string {
   return randomBytes(16).toString('hex');
+}
+
+const BASE62 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+
+/**
+ * Production's `generateToken('base62', 25)`: 25 base62 characters and no prefix. Production
+ * makes webhook signing secrets, domain verification tokens and password reset tokens with it.
+ */
+export function generateBase62Token(): string {
+  return Array.from({ length: 25 }, () => BASE62[randomInt(BASE62.length)]).join('');
 }
 
 export function generateCode(): string {
@@ -934,8 +946,15 @@ export function issueEmailVerificationCode(
   });
 }
 
-/** The Magic Auth counterpart of `issueEmailVerificationCode`, delivered on magic_auth.created. */
-export function issueMagicAuthCode(ws: WorkOSStore, user: { id: string; email: string }): WorkOSMagicAuth {
+/**
+ * The Magic Auth counterpart of `issueEmailVerificationCode`, delivered on magic_auth.created.
+ * The invitation, if any, rides on the code and is accepted only when the code is redeemed.
+ */
+export function issueMagicAuthCode(
+  ws: WorkOSStore,
+  user: { id: string; email: string },
+  invitationToken: string | null = null,
+): WorkOSMagicAuth {
   ws.magicAuths.deleteBy('user_id', user.id);
   return ws.magicAuths.insert({
     object: 'magic_auth',
@@ -943,6 +962,7 @@ export function issueMagicAuthCode(ws: WorkOSStore, user: { id: string; email: s
     email: user.email,
     code: generateCode(),
     expires_at: expiresIn(10),
+    invitation_token: invitationToken,
     attempts: 0,
     verified_at: null,
   });
@@ -1174,6 +1194,12 @@ export function invitationState(inv: WorkOSInvitation): InvitationState {
   return 'pending';
 }
 
+/** The invitation `token` names while it can still be accepted; null when unknown, expired, revoked or accepted. */
+export function findPendingInvitation(ws: WorkOSStore, token: string): WorkOSInvitation | null {
+  const inv = ws.invitations.findOneBy('token', token);
+  return inv && invitationState(inv) === 'pending' ? inv : null;
+}
+
 export function formatInvitation(inv: WorkOSInvitation): Record<string, unknown> {
   return { ...formatEntity(inv), state: invitationState(inv) };
 }
@@ -1369,7 +1395,7 @@ export function formatCorsOrigin(o: WorkOSCorsOrigin): Record<string, unknown> {
 }
 
 export function formatAuthorizedApplication(a: WorkOSAuthorizedApplication): Record<string, unknown> {
-  return formatEntity(a);
+  return { ...formatEntity(a), organization_id: a.organization_id ?? null };
 }
 
 // The spec's ConnectedAccount names the provider only in the request path; the slug, the
@@ -2225,16 +2251,6 @@ export function formatWebhookEndpoint(ep: WorkOSWebhookEndpoint): Record<string,
     created_at: ep.created_at,
     updated_at: ep.updated_at,
   };
-}
-
-const BASE62 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-
-/**
- * A webhook signing secret shaped like production's: 25 base62 characters
- * (`WebhookEndpointsService.create`, `generateToken('base62', 25)`), no prefix.
- */
-export function generateWebhookSecret(): string {
-  return Array.from({ length: 25 }, () => BASE62[randomInt(BASE62.length)]).join('');
 }
 
 export function formatAgentBlueprint(b: WorkOSAgentBlueprint): Record<string, unknown> {

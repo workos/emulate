@@ -223,6 +223,24 @@ describe('Standalone Connect', () => {
     expect(ws.events.findBy('event', 'user.updated').some((e) => e.data.id === original.id)).toBe(true);
   });
 
+  it('removes the password resets of a user whose email changes', async () => {
+    await complete(await mint());
+    const existing = ws.users.findOneBy('external_id', user.id)!;
+    const reset = await server.app.request('/user_management/password_reset', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ email: user.email }),
+    });
+    expect(reset.status).toBe(201);
+
+    // The same address in a different case is not a change, and the reset stays.
+    await complete(await mint(), { ...user, email: user.email.toUpperCase() });
+    expect(ws.passwordResets.findBy('user_id', existing.id)).toHaveLength(1);
+
+    await complete(await mint(), { ...user, email: 'new@example.com' });
+    expect(ws.passwordResets.findBy('user_id', existing.id)).toHaveLength(0);
+  });
+
   it('rejects email conflicts on updates as well as creates', async () => {
     await complete(await mint());
     await complete(await mint(), { id: 'other', email: 'other@example.com' });

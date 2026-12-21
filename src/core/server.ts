@@ -7,6 +7,7 @@ import { authMiddleware, widgetAuthMiddleware, type ApiKeyMap, type WorkOSAppEnv
 import { errorHooksMiddleware } from './error-hooks.js';
 import { exchangeInspectorMiddleware } from './inspector.js';
 import type { ServicePlugin, RouteContext } from './plugin.js';
+import { STORE_KEYS } from '../workos/constants.js';
 
 export interface ServerOptions {
   port?: number;
@@ -86,6 +87,9 @@ export function createServer(plugin: ServicePlugin, options: ServerOptions = {})
     // Browser-facing device verification page; like the authorize login page it cannot carry a
     // bearer token, so it is public. The POST device-authorization endpoint still requires auth.
     '/user_management/authorize/device/verify',
+    // The hosted password reset pages (served under --interactive). A browser holds no API key.
+    '/user_management/authorize/reset-password',
+    '/user_management/authorize/password_reset',
     '/user_management/authenticate',
     '/user_management/sessions/logout',
     // The AuthKit domain's discovery documents, fetched by an OAuth client before it holds any
@@ -115,6 +119,16 @@ export function createServer(plugin: ServicePlugin, options: ServerOptions = {})
 
     // Skip auth for public paths
     if (PUBLIC_PATHS.has(path)) return next();
+    // The link a password reset carries opens the hosted reset page, on GET only: at
+    // /reset-password, and at the confirm endpoint's path for links minted before that. POST to the
+    // confirm path is the JSON API, which keeps its API key; nothing is served on POST /reset-password.
+    if (
+      c.req.method === 'GET' &&
+      (path === '/reset-password' ||
+        (path === '/user_management/password_reset/confirm' && store.getData(STORE_KEYS.interactiveAuth) === true))
+    ) {
+      return next();
+    }
     if (OPENID_CONFIGURATION.test(path)) return next();
     if (path.startsWith(WIDGETS_PREFIX)) return widgetAuth(c, next);
     for (const prefix of PUBLIC_PATH_PREFIXES) {

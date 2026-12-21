@@ -20,7 +20,7 @@ import {
   formatDeviceAuthorization,
   verifyPassword,
   isExpired,
-  invitationState,
+  findPendingInvitation,
   expiresIn,
   assertAllowedRedirectUri,
   resolveResponseAuthMethod,
@@ -57,6 +57,8 @@ import type {
   WorkOSUser,
 } from '../entities.js';
 import { DEFAULT_ACCESS_TOKEN_TTL_SECONDS, STORE_KEYS, STORE_KEY_PREFIXES } from '../constants.js';
+import { REQUEST_RESET_PATH, signInNotice } from './password-reset.js';
+import { publicPath } from '../../public-url.js';
 import {
   consumeConnectAuthorizeRequest,
   getConnectAuthorizeRequest,
@@ -396,6 +398,12 @@ interface AuthorizeParams {
   clientId: string | null;
   /** Which organization the session should be scoped to, when the caller already knows. */
   organizationId: string | null;
+  /**
+   * The `provider` the authorize request named. Carried by every page so a link back to the
+   * authorize endpoint keeps the hosted flow: without it, an `organization_id` with an SSO
+   * connection would send the user to SSO instead.
+   */
+  provider: string | null;
   /** What the interactive password page submitted; null until the form reaches that step. */
   password: string | null;
   /** What a verification page submitted — the emailed or the authenticator code; null until the form reaches such a step. */
@@ -413,6 +421,7 @@ interface AuthorizeParams {
 export function authRoutes(ctx: RouteContext): void {
   const { app, store, jwt } = ctx;
   const ws = getWorkOSStore(store);
+  const authorizePath = () => publicPath(ctx.baseUrl, '/user_management/authorize');
 
   /**
    * The authorize parameters a page carries through its form, so the POST that follows finishes
@@ -425,6 +434,7 @@ export function authRoutes(ctx: RouteContext): void {
     if (params.codeChallenge) fields.code_challenge = params.codeChallenge;
     if (params.codeChallengeMethod) fields.code_challenge_method = params.codeChallengeMethod;
     if (params.clientId) fields.client_id = params.clientId;
+    if (params.provider) fields.provider = params.provider;
     if (params.connectRequest) fields.connect_request = params.connectRequest;
     return fields;
   }
@@ -474,7 +484,7 @@ export function authRoutes(ctx: RouteContext): void {
       if (state) sso.set('state', state);
       if (codeChallenge) sso.set('code_challenge', codeChallenge);
       if (codeChallengeMethod) sso.set('code_challenge_method', codeChallengeMethod);
-      return c.redirect(`/sso/authorize?${sso.toString()}`);
+      return c.redirect(`${publicPath(ctx.baseUrl, '/sso/authorize')}?${sso.toString()}`);
     }
 
     let user;
@@ -576,7 +586,11 @@ export function authRoutes(ctx: RouteContext): void {
       if (organizationId) fields.organization_id = organizationId;
       // Back to the email page with the same authorize parameters, minus the address itself:
       // "a different account" means a different email.
-      const backHref = `/user_management/authorize?${new URLSearchParams(fields).toString()}`;
+      const backHref = `${authorizePath()}?${new URLSearchParams(fields).toString()}`;
+      // The same authorize parameters plus the address as a `login_hint`, as the authorize
+      // endpoint takes it, so the reset-password page can pre-fill it and lead back here.
+      // Under the public URL's path, like every link of the reset pages.
+      const resetHref = `${publicPath(ctx.baseUrl, REQUEST_RESET_PATH)}?${new URLSearchParams({ ...fields, login_hint: user.email }).toString()}`;
       /**
        * The failure the matching API grant records, so a webhook consumer sees a browser login
        * fail the way an API one does. The page is then re-rendered rather than the callback
@@ -603,9 +617,10 @@ export function authRoutes(ctx: RouteContext): void {
         const page = (error?: string) =>
           renderPasswordPage({
             email: user.email,
-            formAction: '/user_management/authorize',
+            formAction: authorizePath(),
             hiddenFields: { ...fields, email: user.email },
             backHref,
+            resetHref,
             error,
           });
 
@@ -637,7 +652,7 @@ export function authRoutes(ctx: RouteContext): void {
           renderCodePage({
             ...options,
             email: user.email,
-            formAction: '/user_management/authorize',
+            formAction: authorizePath(),
             hiddenFields: { ...fields, email: user.email, pending_authentication_token: carryLogin() },
             backHref,
           }),
@@ -767,7 +782,7 @@ export function authRoutes(ctx: RouteContext): void {
           renderOrganizationSelectPage({
             email: user.email,
             organizations: selectable,
-            formAction: '/user_management/authorize',
+            formAction: authorizePath(),
             hiddenFields,
           }),
         );
@@ -817,6 +832,7 @@ export function authRoutes(ctx: RouteContext): void {
     const loginHint = url.searchParams.get('login_hint');
     const clientId = connect ? connect.client_id : url.searchParams.get('client_id');
     const organizationId = url.searchParams.get('organization_id');
+    const provider = url.searchParams.get('provider');
 
     if (!redirectUri) {
       throw new WorkOSApiError(400, 'redirect_uri is required', 'invalid_request');
@@ -837,7 +853,7 @@ export function authRoutes(ctx: RouteContext): void {
     // connection, where production would refuse to initiate SSO: the hosted flow honoured
     // `organization_id` as a pre-selection before the selectors were routed, and suites written
     // against that keep working.
-    if (!connect && !url.searchParams.get('provider')) {
+    if (!connect && !provider) {
       const connectionId = url.searchParams.get('connection_id');
       const selector: Record<string, string> | null = connectionId
         ? { connection: connectionId }
@@ -852,7 +868,7 @@ export function authRoutes(ctx: RouteContext): void {
           const value = url.searchParams.get(key);
           if (value) sso.set(key, value);
         }
-        return c.redirect(`/sso/authorize?${sso.toString()}`);
+        return c.redirect(`${publicPath(ctx.baseUrl, '/sso/authorize')}?${sso.toString()}`);
       }
     }
 
@@ -863,6 +879,7 @@ export function authRoutes(ctx: RouteContext): void {
       if (codeChallenge) hiddenFields.code_challenge = codeChallenge;
       if (codeChallengeMethod) hiddenFields.code_challenge_method = codeChallengeMethod;
       if (clientId) hiddenFields.client_id = clientId;
+      if (provider) hiddenFields.provider = provider;
       // Carried through the login page so a caller that already knows the organization skips
       // the selection page after the POST, rather than losing the GET's pre-selection here.
       if (organizationId) hiddenFields.organization_id = organizationId;
@@ -873,8 +890,10 @@ export function authRoutes(ctx: RouteContext): void {
           title: 'Sign In',
           subtitle: 'Enter your email to sign in to your account.',
           emailHint: loginHint ?? undefined,
-          formAction: '/user_management/authorize',
+          formAction: authorizePath(),
           hiddenFields,
+          // The notice the reset-password pages send the user back here with. Only known keys.
+          notice: signInNotice(url.searchParams.get('message')),
           // Every user the emulator holds, seeded or created through the API since; the page
           // sorts them. Behind --interactive, and the same list is already readable from
           // GET /user_management/users, so this discloses nothing it did not already hand out.
@@ -894,6 +913,7 @@ export function authRoutes(ctx: RouteContext): void {
       loginHint,
       clientId,
       organizationId,
+      provider,
       password: null,
       code: null,
       pendingToken: null,
@@ -918,6 +938,7 @@ export function authRoutes(ctx: RouteContext): void {
       loginHint: (form.email as string) ?? null,
       clientId: connect ? connect.client_id : ((form.client_id as string) ?? null),
       organizationId: (form.organization_id as string) ?? null,
+      provider: typeof form.provider === 'string' && form.provider ? form.provider : null,
       // A string, even an empty one, is an attempt; absent means the form has not asked yet.
       password: typeof form.password === 'string' ? form.password : null,
       code: typeof form.code === 'string' ? form.code : null,
@@ -1077,8 +1098,8 @@ export function authRoutes(ctx: RouteContext): void {
 
     /** Resolve an invitation token, rejecting one that is unknown, expired or already used. */
     const resolveInvitation = (token: string): WorkOSInvitation => {
-      const inv = ws.invitations.findOneBy('token', token);
-      if (!inv || invitationState(inv) !== 'pending') {
+      const inv = findPendingInvitation(ws, token);
+      if (!inv) {
         throw new WorkOSApiError(
           400,
           'The invitation is invalid, expired, or has already been accepted',
@@ -1496,6 +1517,14 @@ export function authRoutes(ctx: RouteContext): void {
             oneTimeCodeError(outcome, magicAuth.email),
           );
         }
+        // The token the code was requested with applies when the request names none. Production
+        // accepts at redemption only an invitation that is still pending for the user. It ignores
+        // one that is revoked, expired or accepted after the code was created, and the code signs
+        // the user in with no organization from that invitation.
+        if (!invitation && magicAuth.invitation_token) {
+          invitation = findPendingInvitation(ws, magicAuth.invitation_token);
+        }
+
         // Redeemed rather than deleted: a second use of the code is `one_time_code_previously_used`.
         redeemOneTimeCode(ws.magicAuths, magicAuth);
 

@@ -458,18 +458,25 @@ describe('Organization routes', () => {
       });
     }
 
-    it('lists authorized applications granted by org members', async () => {
+    it('keeps a member’s grants separate across organizations', async () => {
       const org = await json(await req('/organizations', { method: 'POST', body: JSON.stringify({ name: 'Acme' }) }));
+      const other = await json(
+        await req('/organizations', { method: 'POST', body: JSON.stringify({ name: 'Other' }) }),
+      );
       const member = await createUser('member@acme.com');
       joinOrg(member.id, org.id);
+      joinOrg(member.id, other.id);
 
       const ws = getWorkOSStore(store);
-      ws.authorizedApplications.insert({
-        object: 'authorized_application',
+      const grant = {
+        object: 'authorized_application' as const,
         user_id: member.id,
         name: 'Member App',
         redirect_uri: 'http://localhost:3000/callback',
-      });
+      };
+      ws.authorizedApplications.insert({ ...grant, organization_id: org.id });
+      ws.authorizedApplications.insert({ ...grant, organization_id: other.id });
+      ws.authorizedApplications.insert({ ...grant, organization_id: null });
 
       const res = await req(`/organizations/${org.id}/authorized_applications`);
       expect(res.status).toBe(200);
@@ -477,9 +484,11 @@ describe('Organization routes', () => {
       expect(list.object).toBe('list');
       expect(list.data).toHaveLength(1);
       expect(list.data[0].name).toBe('Member App');
+      expect(list.data[0].organization_id).toBe(org.id);
+      expect(list.data[0].user_id).toBe(member.id);
     });
 
-    it('excludes authorized applications from non-members', async () => {
+    it('excludes unscoped grants from non-members', async () => {
       const org = await json(await req('/organizations', { method: 'POST', body: JSON.stringify({ name: 'Acme' }) }));
       const outsider = await createUser('outsider@example.com');
       // No membership created for the outsider.

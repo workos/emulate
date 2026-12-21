@@ -213,7 +213,7 @@ export function getWorkOSStore(store: Store): WorkOSStore {
     authorizedApplications: store.collection<WorkOSAuthorizedApplication>(
       'workos.authorized_applications',
       ID_PREFIXES.authorized_application,
-      ['user_id'],
+      ['user_id', 'organization_id'],
     ),
     connectedAccounts: store.collection<WorkOSConnectedAccount>(
       'workos.connected_accounts',

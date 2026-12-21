@@ -119,8 +119,12 @@ GET /sso/jwks/{clientId} 200 response /keys/[] required: x5t#S256
 GET /sso/logout 400 status undocumented
 GET /user_management/authkit_oauth_resources 422 status undocumented
 GET /user_management/authorize 200 query connect_request undocumented
+GET /user_management/authorize 200 query message undocumented
 GET /user_management/authorize 400 status undocumented
 GET /user_management/organization_memberships/{omId}/groups 422 status undocumented
+GET /user_management/password_reset/{id} 200 query token undocumented
+GET /user_management/password_reset/{id} 200 response / no JSON body
+GET /user_management/password_reset/{id} 404 response / no JSON body
 GET /user_management/sessions/logout 400 status undocumented
 GET /user_management/users/{userId}/api_keys 422 status undocumented
 GET /user_management/users/{userId}/feature-flags 400 status undocumented
@@ -200,10 +204,14 @@ POST /user_management/authenticate 400 response /message const: must be equal to
 POST /user_management/invitations 201 request /email format: must match format "email"
 POST /user_management/invitations 201 request /organization_id type: string
 POST /user_management/magic_auth 201 request /email format: must match format "email"
+POST /user_management/magic_auth 201 request /invitation_token type: string
 POST /user_management/magic_auth 400 response / anyOf: must match a schema in anyOf
+POST /user_management/magic_auth 400 response / required: code
 POST /user_management/magic_auth 400 response / required: error
 POST /user_management/magic_auth 400 response / required: error_description
+POST /user_management/magic_auth 400 response / required: message
 POST /user_management/magic_auth 400 response /code const: must be equal to constant
+POST /user_management/magic_auth 400 response /error const: must be equal to constant
 POST /user_management/organization_memberships 422 response / anyOf: must match a schema in anyOf
 POST /user_management/organization_memberships 422 response / required: role_slug
 POST /user_management/organization_memberships 422 response /code const: must be equal to constant
