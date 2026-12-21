@@ -1495,10 +1495,13 @@ export function authRoutes(ctx: RouteContext): void {
             oneTimeCodeError(outcome, magicAuth.email),
           );
         }
-        // The token the code was requested with applies when the request names none. It is
-        // revalidated before the code is spent, so an invitation revoked since the code was
-        // created fails the request and leaves the code redeemable.
-        if (!invitation && magicAuth.invitation_token) invitation = resolveInvitation(magicAuth.invitation_token);
+        // The token the code was requested with applies when the request names none. Production
+        // accepts at redemption only an invitation that is still pending for the user. It ignores
+        // one that is revoked, expired or accepted after the code was created, and the code signs
+        // the user in with no organization from that invitation.
+        if (!invitation && magicAuth.invitation_token) {
+          invitation = findPendingInvitation(ws, magicAuth.invitation_token);
+        }
 
         // Redeemed rather than deleted: a second use of the code is `one_time_code_previously_used`.
         redeemOneTimeCode(ws.magicAuths, magicAuth);

@@ -3818,23 +3818,35 @@ describe('Auth routes', () => {
     expect(res.status).toBe(201);
   });
 
-  it('fails the redemption and keeps the code when the invitation is revoked after create', async () => {
+  it('signs in with no organization when the invitation is revoked after create', async () => {
     const org = createOrg('Revoked Later Corp');
     const invitation = await invite('revoked-later@test.com', org.id);
     const { code } = await json(await createMagicAuth('revoked-later@test.com', invitation.token));
     await req(`/user_management/invitations/${invitation.id}/revoke`, { method: 'POST' });
 
-    const failed = await redeemMagicAuth('revoked-later@test.com', code);
-    expect(failed.status).toBe(400);
-    expect(await json(failed)).toEqual({
-      code: 'invitation_invalid',
-      message: 'The invitation is invalid, expired, or has already been accepted',
-    });
+    // Production accepts only an invitation that is still pending, so the code is not blocked.
+    const res = await redeemMagicAuth('revoked-later@test.com', code);
+    expect(res.status).toBe(200);
+    expect((await json(res)).organization_id).toBeNull();
 
-    // The code was not spent: a token of the request's own still signs in with it.
+    expect((await readInvitation(invitation.token)).state).toBe('revoked');
+    expect(await membershipsIn(org.id)).toHaveLength(0);
+
+    // The code was spent, as for a redemption with no invitation.
+    const again = await redeemMagicAuth('revoked-later@test.com', code);
+    expect(again.status).toBe(400);
+    expect((await json(again)).code).toBe('one_time_code_previously_used');
+  });
+
+  it('still honors a token on the request when the stored invitation is revoked', async () => {
+    const org = createOrg('Revoked Stored Corp');
+    const invitation = await invite('revoked-stored@test.com', org.id);
+    const { code } = await json(await createMagicAuth('revoked-stored@test.com', invitation.token));
+    await req(`/user_management/invitations/${invitation.id}/revoke`, { method: 'POST' });
+
     const otherOrg = createOrg('Replacement Corp');
-    const replacement = await invite('revoked-later@test.com', otherOrg.id);
-    const res = await redeemMagicAuth('revoked-later@test.com', code, replacement.token);
+    const replacement = await invite('revoked-stored@test.com', otherOrg.id);
+    const res = await redeemMagicAuth('revoked-stored@test.com', code, replacement.token);
     expect(res.status).toBe(200);
     expect((await json(res)).organization_id).toBe(otherOrg.id);
   });

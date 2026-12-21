@@ -251,7 +251,9 @@ A missing parameter is neither: production validates the body before any grant r
 | Token unknown, expired, revoked or already accepted                     | 400    | `invitation_invalid`                  |
 | Invitation issued for a different address (compared case-insensitively) | 400    | `invitation_cannot_be_used_for_email` |
 
-Two of these are the emulator's choice, not confirmed against production: the error for a different address, which is the one the authenticate grants give, and the moment of acceptance. The invitation stays `pending` until the code is redeemed, since nothing is proven before then, so a second code can be requested with the same token. It is checked again at that point: one revoked in between fails the redemption with `invitation_invalid` and leaves the code unspent. A token on the authenticate request takes precedence, and a code requested without a token carries none. The token is not part of the magic auth response or the `magic_auth.created` event.
+Production gives both errors on this route, but the OpenAPI spec lists only `invitation_invalid` for it. The spec also types `invitation_token` as a string, while production reads `null` as no token. `test/spec-conformance/baseline.txt` records the two differences.
+
+The invitation stays `pending` until the code is redeemed, as in production, so a second code can be requested with the same token. Redemption accepts only an invitation that is still pending. If the invitation is revoked, expired or accepted after the code is created, the code still signs the user in, with no organization from the invitation. A token on the authenticate request takes precedence, and a code requested without a token carries none. The token is not part of the magic auth response or the `magic_auth.created` event.
 
 Redeeming a Magic Auth code sets `email_verified` to `true`, matching the live authenticate response for the same flow. This applies to **any** user who was not already verified, not only ones the endpoint just created, so a fixture seeded `email_verified: false` comes back verified after its first Magic Auth login.
 
