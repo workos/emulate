@@ -305,6 +305,9 @@ const EXPIRED_LINK_PAGE = renderMessagePage({
 export function createPasswordReset(ctx: RouteContext, user: WorkOSUser): WorkOSPasswordReset {
   const ws = getWorkOSStore(ctx.store);
   const token = generateVerificationToken();
+  // Production keeps one reset token for each user (`setPasswordResetToken` in
+  // userland-users-creator-updater.ts), so a new reset replaces the earlier one.
+  ws.passwordResets.deleteBy('user_id', user.id);
   return ws.passwordResets.insert({
     object: 'password_reset',
     user_id: user.id,

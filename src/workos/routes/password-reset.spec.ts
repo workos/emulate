@@ -185,6 +185,30 @@ describe('Password reset routes', () => {
     expect(ttl).toBeLessThanOrEqual(15 * 60 * 1000);
   });
 
+  it('replaces the earlier reset of the same user, as production keeps one token for each user', async () => {
+    const { reset: first } = await createUserAndRequestReset();
+    await req('/user_management/users', { method: 'POST', body: JSON.stringify({ email: 'other@test.com' }) });
+    const requestReset = async (email: string) =>
+      json(await req('/user_management/password_reset', { method: 'POST', body: JSON.stringify({ email }) }));
+    const confirm = (token: string) =>
+      req('/user_management/password_reset/confirm', {
+        method: 'POST',
+        body: JSON.stringify({ token, new_password: 'an even better passphrase' }),
+      });
+    const other = await requestReset('other@test.com');
+    const second = await requestReset('reset@test.com');
+
+    expect(second.id).not.toBe(first.id);
+    expect((await req(`/user_management/password_reset/${first.id}`)).status).toBe(404);
+    const replaced = await confirm(first.password_reset_token);
+    expect(replaced.status).toBe(404);
+    expect((await json(replaced)).code).toBe('password_reset_token_not_found');
+
+    // The reset of the other user stays, and the new reset sets the password.
+    expect((await req(`/user_management/password_reset/${other.id}`)).status).toBe(200);
+    expect((await confirm(second.password_reset_token)).status).toBe(200);
+  });
+
   it('reports an expired token inside password_reset_error', async () => {
     const { reset } = await createUserAndRequestReset();
     const stored = getWorkOSStore(store).passwordResets.get(reset.id)!;
