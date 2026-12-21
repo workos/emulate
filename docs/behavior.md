@@ -273,7 +273,7 @@ Messages name the email for Magic Auth and email verification (`One-time code fo
 
 `POST` and `PUT /user_management/organization_memberships` answer a `role_slug` (or any of `role_slugs`) that names no role with `422 invalid_role`. A slug resolves to a role of that organization or of the environment; `member` and `admin` always resolve, since production creates both with every environment, so they need no seeding. `GET /user_management/organization_memberships` wants an `organization_id` or a `user_id` (`400 missing_user_id_or_organization_id`). `DELETE /user_management/organization_memberships/:id` refuses a membership that reports `directory_managed` with `422 organization_membership_directory_managed`: Directory Sync removes it when the user leaves the directory. Any other membership is deleted with an empty `200`, as production answers, not a `204`.
 
-One assumption runs through the membership and invitation routes: multiple roles are enabled for the environment, so `role_slugs` is accepted wherever production accepts it with that setting on, and `multiple_roles_not_enabled` is never answered.
+The environment's "Multiple roles" setting is on unless the seed's [`multipleRoles`](seeding.md#multiple-roles) turns it off, so `role_slugs` is accepted wherever production accepts it with the setting on. Off, `POST` and `PUT /user_management/organization_memberships` answer `role_slugs` with more than one distinct slug with `422 multiple_roles_not_enabled`, before anything is written. The invitation routes always assume the setting is on.
 
 ## Groups
 
@@ -401,15 +401,28 @@ selects a resource by `resource_id` or by `resource_type_slug` and `resource_ext
 All entries are validated before any assignments change. Matching uses the resolved role and
 resource IDs, so an organization role shadows an environment role with the same slug.
 
-| Code                               | Condition                                                                                              | Status |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------ | ------ |
-| —                                  | Update succeeds with no response body; existing adds and unmatched removals are skipped.               | 204    |
-| `role_assignment_update_overlap`   | Both lists resolve to the same role and resource pair.                                                 | 400    |
-| `entity_not_found`                 | The membership, role, or resource is unknown, or the role or resource belongs to another organization. | 404    |
-| `cannot_remove_group_sourced_role` | A removal matches only grants the membership holds through a group.                                    | 409    |
-| — or `unprocessable_entity`        | The request fails body validation, including the combined entry count.                                 | 422    |
-| `NoResourceIdentifierProvided`     | An entry has no resource selector.                                                                     | 422    |
-| `BothResourceIdentifiersProvided`  | An entry provides both complete resource selectors.                                                    | 422    |
+A role assigned on the organization's own resource (`resource_type_slug` `organization`, no parent)
+is a role the membership holds, so `POST` and `PATCH` write the membership's `role` and `roles` and
+store no assignment of their own; the list shows it as an assignment on that resource. With multiple
+roles on, `POST` adds the role to the ones held, which is the emulator's assumption and not confirmed
+against production. With them off (the seed's
+[`multipleRoles`](seeding.md#multiple-roles)), it replaces them. `POST` answers `201` with the
+listed assignment for that role, and a role already held is answered the same way without a write,
+so no `organization_membership.updated` event follows. In one `PATCH`, the entries on that resource
+rewrite the roles once: with multiple roles on, the held roles minus the removed ones plus the added
+ones; off, the added role if there is one, else the held roles minus the removed ones. A membership
+left with no role holds `member`. Entries on other resources keep working as grants.
+
+| Code                               | Condition                                                                                               | Status |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------- | ------ |
+| —                                  | Update succeeds with no response body; existing adds and unmatched removals are skipped.                | 204    |
+| `role_assignment_update_overlap`   | Both lists resolve to the same role and resource pair.                                                  | 400    |
+| `multiple_roles_not_enabled`       | Multiple roles are off and the entries add more than one role on the organization's resource.           | 422    |
+| `entity_not_found`                 | The membership, role, or resource is unknown, or the role or resource belongs to another organization.  | 404    |
+| `cannot_remove_group_sourced_role` | A removal matches only grants the membership holds through a group, on the organization's resource too. | 409    |
+| — or `unprocessable_entity`        | The request fails body validation, including the combined entry count.                                  | 422    |
+| `NoResourceIdentifierProvided`     | An entry has no resource selector.                                                                      | 422    |
+| `BothResourceIdentifiersProvided`  | An entry provides both complete resource selectors.                                                     | 422    |
 
 ### Native group authorization
 
@@ -546,8 +559,10 @@ generated signing secret (returned on every read). One emulator-only relaxation:
 URL is accepted for a loopback host (`localhost`, `127.0.0.0/8`, `::1`), so a local receiver can be
 registered over the API. Seed an endpoint to point it at any other `http://` receiver, pin its
 `secret`, or subscribe it to every event with an empty `events` list. Delivery is fire-and-forget
-with a 5s timeout and no retries. Endpoints registered in a seed file do not receive events from
-that same seed file.
+with a 5s timeout. Production retries a failed delivery with exponential backoff for about three
+days; the emulator retries 3 times, 1 s doubling to 10 s, unless `--webhook-max-retries` and
+`--webhook-max-retry-delay-ms` say otherwise (see [testing.md](testing.md#caveats)). Endpoints
+registered in a seed file do not receive events from that same seed file.
 
 ## Events
 

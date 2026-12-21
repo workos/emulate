@@ -366,6 +366,12 @@ export function validateSeedConfig(config: WorkOSSeedConfig): ConfigValidationRe
                     message: 'use either role or roles for a membership, not both',
                     value: membership.roles,
                   });
+                } else if (config.multipleRoles === false && new Set(roles).size > 1) {
+                  errors.push({
+                    path: `organizations[${index}].memberships[${mIndex}].roles`,
+                    message: 'a membership holds one role while multipleRoles is false',
+                    value: membership.roles,
+                  });
                 }
               }
               if (memberEmail.ok && membership.status !== 'inactive') {
@@ -1771,6 +1777,10 @@ export function validateSeedConfig(config: WorkOSSeedConfig): ConfigValidationRe
         errors.push({ path: 'jwtTemplate.content', message: problem, value: config.jwtTemplate.content });
       }
     }
+  }
+
+  if (config.multipleRoles !== undefined && typeof config.multipleRoles !== 'boolean') {
+    errors.push({ path: 'multipleRoles', message: 'must be a boolean', value: config.multipleRoles });
   }
 
   // The Sessions tab has no API, so a bad lifetime can only arrive by seed; checking it here

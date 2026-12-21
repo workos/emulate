@@ -339,12 +339,18 @@ export function agentRoutes(ctx: RouteContext): void {
     authority: SessionAuthority;
     intent: string | undefined;
     authTime: number | undefined;
-    accessTokenTtlSeconds: number;
+    settings: WorkOSAgentBlueprintSessionSettings;
+    nowMs: number;
     newInstance: boolean;
   }
 
   function mintResponse(input: MintInput): Record<string, unknown> {
-    const { instance, session, authority, intent, authTime, accessTokenTtlSeconds } = input;
+    const { instance, session, authority, intent, authTime, settings, nowMs } = input;
+    const accessTokenTtlSeconds = Math.min(
+      settings.access_token_ttl_seconds,
+      settings.refresh_token_ttl_seconds,
+      Math.floor((new Date(session.expires_at).getTime() - nowMs) / 1000),
+    );
     const accessToken = jwt.sign(
       {
         sub: instance.id,
@@ -358,7 +364,7 @@ export function agentRoutes(ctx: RouteContext): void {
         auth_time: authTime,
         aud: audience,
       },
-      { expiresIn: accessTokenTtlSeconds, typ: 'at+jwt' },
+      { expiresIn: accessTokenTtlSeconds, issuedAt: Math.floor(nowMs / 1000), typ: 'at+jwt' },
     );
     return {
       access_token: accessToken,
@@ -377,10 +383,11 @@ export function agentRoutes(ctx: RouteContext): void {
     settings: WorkOSAgentBlueprintSessionSettings,
     authority: SessionAuthority,
     intent: string | undefined,
+    nowMs: number,
     provenance: { parentSessionId?: string; userSessionId?: string; notAfterMs?: number },
   ): WorkOSAgentInstanceSession {
     const expiresAtMs = Math.min(
-      Date.now() + settings.refresh_token_ttl_seconds * 1000,
+      nowMs + settings.refresh_token_ttl_seconds * 1000,
       ...(provenance.notAfterMs !== undefined ? [provenance.notAfterMs] : []),
     );
     return ws.agentInstanceSessions.insert({
@@ -395,14 +402,6 @@ export function agentRoutes(ctx: RouteContext): void {
       intent: intent ?? null,
     });
   }
-
-  /** An access token never advertises validity past its session's own expiry. */
-  const capAccessTokenTtl = (settings: WorkOSAgentBlueprintSessionSettings, session: WorkOSAgentInstanceSession) =>
-    Math.min(
-      settings.access_token_ttl_seconds,
-      settings.refresh_token_ttl_seconds,
-      Math.floor((new Date(session.expires_at).getTime() - Date.now()) / 1000),
-    );
 
   /**
    * Decode an agent access token to its live session. Signature, expiry, the `ai_agent`
@@ -567,7 +566,8 @@ export function agentRoutes(ctx: RouteContext): void {
 
         const { instance, created } = resolveInstance(ws, blueprint, organizationId, membership);
         const authority = resolveSessionAuthority(ws, blueprint, instance);
-        const session = createSession(instance, settings, authority, intent, { userSessionId: userSession.id });
+        const nowMs = Date.now();
+        const session = createSession(instance, settings, authority, intent, nowMs, { userSessionId: userSession.id });
         return c.json(
           mintResponse({
             instance,
@@ -575,7 +575,8 @@ export function agentRoutes(ctx: RouteContext): void {
             authority,
             intent,
             authTime,
-            accessTokenTtlSeconds: capAccessTokenTtl(settings, session),
+            settings,
+            nowMs,
             newInstance: created,
           }),
         );
@@ -586,7 +587,8 @@ export function agentRoutes(ctx: RouteContext): void {
         assertOrganizationInvocable(ws, blueprint, organizationId);
         const { instance, created } = resolveInstance(ws, blueprint, organizationId, null);
         const authority = resolveSessionAuthority(ws, blueprint, instance);
-        const session = createSession(instance, settings, authority, intent, {});
+        const nowMs = Date.now();
+        const session = createSession(instance, settings, authority, intent, nowMs, {});
         return c.json(
           mintResponse({
             instance,
@@ -594,7 +596,8 @@ export function agentRoutes(ctx: RouteContext): void {
             authority,
             intent,
             authTime: undefined,
-            accessTokenTtlSeconds: capAccessTokenTtl(settings, session),
+            settings,
+            nowMs,
             newInstance: created,
           }),
         );
@@ -617,7 +620,8 @@ export function agentRoutes(ctx: RouteContext): void {
           throw tokenError(400, 'chain_depth_exceeded', 'The agent delegation chain is too deep.');
         }
         const windowEndsAtMs = new Date(root.created_at).getTime() + settings.max_age_seconds * 1000;
-        if (windowEndsAtMs - Date.now() < 1000) {
+        const nowMs = Date.now();
+        if (windowEndsAtMs - nowMs < 1000) {
           throw tokenError(
             400,
             'max_age_exceeded',
@@ -626,7 +630,7 @@ export function agentRoutes(ctx: RouteContext): void {
         }
         const authTime = root.user_session_id !== null ? userSessionAuthTime(ws, root.user_session_id) : undefined;
         const authority = resolveSessionAuthority(ws, blueprint, instance);
-        const session = createSession(instance, settings, authority, intent, {
+        const session = createSession(instance, settings, authority, intent, nowMs, {
           parentSessionId: presenting.id,
           notAfterMs: windowEndsAtMs,
         });
@@ -637,7 +641,8 @@ export function agentRoutes(ctx: RouteContext): void {
             authority,
             intent,
             authTime,
-            accessTokenTtlSeconds: capAccessTokenTtl(settings, session),
+            settings,
+            nowMs,
             newInstance: false,
           }),
         );
@@ -660,12 +665,12 @@ export function agentRoutes(ctx: RouteContext): void {
         const authority = resolveSessionAuthority(ws, blueprint, instance);
 
         // A refresh never extends a session past its chain root's max_age window.
-        const now = Date.now();
+        const nowMs = Date.now();
         const rotatedExpiresAtMs = Math.min(
-          now + settings.refresh_token_ttl_seconds * 1000,
+          nowMs + settings.refresh_token_ttl_seconds * 1000,
           new Date(root.created_at).getTime() + settings.max_age_seconds * 1000,
         );
-        if (rotatedExpiresAtMs - now < 1000) {
+        if (rotatedExpiresAtMs - nowMs < 1000) {
           throw tokenError(400, 'session_expired', 'The session backing this token has expired.');
         }
         // Rotation is what makes the presented token single-use: the row's refresh_token
@@ -683,7 +688,8 @@ export function agentRoutes(ctx: RouteContext): void {
             authority,
             intent: intent ?? rotated.intent ?? undefined,
             authTime,
-            accessTokenTtlSeconds: capAccessTokenTtl(settings, rotated),
+            settings,
+            nowMs,
             newInstance: false,
           }),
         );
