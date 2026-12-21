@@ -39,16 +39,17 @@ export function syncOrganizationResource(ws: WorkOSStore, organization: WorkOSOr
   if (root.name !== values.name || root.external_id !== values.external_id) {
     ws.authorizationResources.update(root.id, values);
   }
-  // Role assignments denormalize the resource's external_id, where production reads it
-  // through a join, so grants on a renamed root must show its current external_id.
-  for (const assignment of ws.roleAssignments.findBy('resource_id', root.id)) {
-    if (assignment.resource_external_id !== values.external_id) {
-      ws.roleAssignments.update(assignment.id, { resource_external_id: values.external_id });
-    }
-  }
+  // Group role assignments denormalize the resource's external_id, where production reads it
+  // through a join, so grants on a renamed root must show its current external_id. A membership's
+  // roles on the root are the membership's own and carry no copy.
   for (const assignment of ws.groupRoleAssignments.findBy('resource_id', root.id)) {
     if (assignment.resource_external_id !== values.external_id) {
       ws.groupRoleAssignments.update(assignment.id, { resource_external_id: values.external_id });
     }
   }
+}
+
+/** Whether a resource is an organization's own root rather than a resource beneath it. */
+export function isOrganizationRoot(resource: WorkOSAuthorizationResource | null | undefined): boolean {
+  return resource?.resource_type_slug === 'organization' && resource.parent_resource_id === null;
 }

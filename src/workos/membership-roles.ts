@@ -1,5 +1,6 @@
-import { validationError, WorkOSApiError } from '../core/index.js';
+import { validationError, WorkOSApiError, type Store } from '../core/index.js';
 import type { WorkOSOrganizationMembership, WorkOSRole } from './entities.js';
+import { STORE_KEYS } from './constants.js';
 import type { WorkOSStore } from './store.js';
 
 /**
@@ -120,4 +121,19 @@ const isSlug = (value: unknown): value is string => typeof value === 'string' &&
  */
 export function invalidRole(status: 400 | 422): WorkOSApiError {
   return new WorkOSApiError(status, 'The role is invalid.', 'invalid_role');
+}
+
+/** The environment's "Multiple roles" setting; the seed's `multipleRoles`, on unless it says false. */
+export function multipleRolesEnabled(store: Store): boolean {
+  return store.getData<boolean>(STORE_KEYS.multipleRoles) !== false;
+}
+
+/** Production's answer to a second distinct role while the environment holds one role per membership. */
+export function multipleRolesNotEnabled(): WorkOSApiError {
+  return new WorkOSApiError(422, 'Multiple roles are not enabled for this environment.', 'multiple_roles_not_enabled');
+}
+
+/** Refuses a role set of more than one distinct slug when multiple roles are off. */
+export function assertRolesAllowed(store: Store, slugs: readonly string[]): void {
+  if (!multipleRolesEnabled(store) && new Set(slugs).size > 1) throw multipleRolesNotEnabled();
 }
