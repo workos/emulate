@@ -173,6 +173,32 @@ follows real time, so a test that wants a genuinely expired token seeds a short 
 waits or moves its clock past `exp` (`setSystemTime` in `bun:test`, fake timers elsewhere); the
 refresh token still exchanges for a fresh access token on the same session.
 
+## Password policy
+
+The dashboard sets the password policy of an environment (Authentication → Email + Password →
+Password policy). It has no API, so the seed is the way in. Set it when your environment does not
+use the default policy:
+
+```yaml
+passwordPolicy:
+  minimum_length: 8 # production's default is 10
+  minimum_strength: 0 # a zxcvbn score; production's default is 3
+```
+
+| Key                | Condition     | Effect                                                                      |
+| ------------------ | ------------- | --------------------------------------------------------------------------- |
+| `minimum_length`   | omitted       | a password must have 10 characters or more, production's default            |
+| `minimum_length`   | 0 to 72       | a shorter password is `password_too_short`, and the error names this length |
+| `minimum_strength` | omitted       | a password must have a zxcvbn score of 3 or more, production's default      |
+| `minimum_strength` | 0 to 4        | a lower score is `password_too_weak`; `0` turns the check off               |
+| either             | anything else | startup fails naming `passwordPolicy.<key>`; `--validate-config` reports it |
+
+The policy applies where the default applies: `POST` and `PUT /user_management/users`,
+`POST /user_management/password_reset/confirm` and the hosted reset page. The 72-byte limit and the
+rule that a password must not contain the email do not change. A seeded `password:` is written as
+given, with no check. The policy is part of the seed, so `reset()` restores it and each emulator
+instance has its own.
+
 ## Multiple roles
 
 The dashboard's "Multiple roles" environment setting is on by default in the emulator. Turn it off
@@ -1216,6 +1242,9 @@ connections:
 
 sessionSettings:
   access_token_ttl_seconds: 60 # short enough for a test to watch a token expire
+
+passwordPolicy:
+  minimum_length: 8 # for an environment that does not use the default policy
 
 webhookEndpoints:
   - endpoint_url: http://localhost:5000/webhooks

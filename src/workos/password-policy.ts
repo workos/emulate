@@ -1,7 +1,9 @@
 import { zxcvbn, zxcvbnOptions } from '@zxcvbn-ts/core';
 import zxcvbnCommonModule from '@zxcvbn-ts/language-common';
 import zxcvbnEnModule from '@zxcvbn-ts/language-en';
-import { type ApiErrorItem, WorkOSApiError } from '../core/index.js';
+import { type ApiErrorItem, type Store, WorkOSApiError } from '../core/index.js';
+import { STORE_KEYS } from './constants.js';
+import type { WorkOSPasswordPolicy } from './entities.js';
 
 // The language packs are CommonJS (`module.exports = {…}`), which a default import receives
 // as-is at run time under Node and Bun alike. Their typings describe the ESM build's `export
@@ -18,6 +20,9 @@ const zxcvbnEnPackage = zxcvbnEnModule as unknown as typeof zxcvbnEnModule.defau
  * the same passwords pass and fail. The breached-password lookup is off by default in
  * production and needs the network, and the password-history and compromised-password checks
  * read tables the emulator has no counterpart for, so none of those run here.
+ *
+ * An environment can have other settings. The seed's `passwordPolicy` sets the minimum length and
+ * the minimum score, which are production's `passwordMinimumLength` and `passwordMinimumStrength`.
  */
 
 export const MINIMUM_PASSWORD_LENGTH = 10;
@@ -40,7 +45,7 @@ zxcvbnOptions.setOptions({
  * the password is acceptable. A password over the byte limit is reported for that alone, as
  * production short-circuits there before scoring.
  */
-export function passwordPolicyErrors(password: string, associatedEmail?: string): ApiErrorItem[] {
+export function passwordPolicyErrors(store: Store, password: string, associatedEmail?: string): ApiErrorItem[] {
   if (new TextEncoder().encode(password).byteLength > MAXIMUM_PASSWORD_LENGTH_IN_BYTES) {
     return [
       {
@@ -62,17 +67,20 @@ export function passwordPolicyErrors(password: string, associatedEmail?: string)
         'Passwords must not contain easily guessable user information.',
     });
   }
-  if (password.length < MINIMUM_PASSWORD_LENGTH) {
+  const seeded = store.getData<WorkOSPasswordPolicy>(STORE_KEYS.passwordPolicy);
+  const minimumLength = seeded?.minimum_length ?? MINIMUM_PASSWORD_LENGTH;
+  const minimumStrength = seeded?.minimum_strength ?? MINIMUM_ZXCVBN_SCORE;
+  if (password.length < minimumLength) {
     errors.push({
       code: 'password_too_short',
       message:
         'The provided password does not meet the minimum length requirements. ' +
-        `Please try a password with ${MINIMUM_PASSWORD_LENGTH} or more characters.`,
-      minimum_length: MINIMUM_PASSWORD_LENGTH,
+        `Please try a password with ${minimumLength} or more characters.`,
+      minimum_length: minimumLength,
     });
   }
   const { score, feedback } = zxcvbn(password);
-  if (score < MINIMUM_ZXCVBN_SCORE) {
+  if (score < minimumStrength) {
     errors.push({
       code: 'password_too_weak',
       message: 'The provided password is not strong enough. ' + feedback.warning,
@@ -88,8 +96,12 @@ export function passwordPolicyErrors(password: string, associatedEmail?: string)
  * with. Returns nothing when the password is acceptable, so a caller can write `if (error)
  * throw error` beside its other checks.
  */
-export function passwordStrengthError(password: string, associatedEmail?: string): WorkOSApiError | undefined {
-  const errors = passwordPolicyErrors(password, associatedEmail);
+export function passwordStrengthError(
+  store: Store,
+  password: string,
+  associatedEmail?: string,
+): WorkOSApiError | undefined {
+  const errors = passwordPolicyErrors(store, password, associatedEmail);
   if (errors.length === 0) return undefined;
   return new WorkOSApiError(400, 'Password does not meet strength requirements.', 'password_strength_error', errors);
 }

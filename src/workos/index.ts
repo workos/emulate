@@ -118,6 +118,7 @@ import type {
   WorkOSApiKeyOwner,
   WorkOSJwtTemplate,
   WorkOSSessionSettings,
+  WorkOSPasswordPolicy,
 } from './entities.js';
 
 export { getWorkOSStore, type WorkOSStore } from './store.js';
@@ -579,6 +580,12 @@ export interface WorkOSSeedConfig {
    * token expiry without waiting out the five-minute default.
    */
   sessionSettings?: WorkOSSeedSessionSettings;
+  /**
+   * The environment's password policy: the dashboard's "Email + Password" settings, which have no
+   * API, so the seed is the only way in. Set it when your environment does not use the default
+   * policy. Then a password that your environment accepts also passes here.
+   */
+  passwordPolicy?: WorkOSPasswordPolicy;
   /**
    * The environment's "Multiple roles" setting, on by default. Off, a membership holds one role:
    * `role_slugs` with several slugs is `422 multiple_roles_not_enabled`, and assigning a role on
@@ -1264,6 +1271,13 @@ export function seedFromConfig(store: Store, _baseUrl: string, config: WorkOSSee
     store.setData(STORE_KEYS.sessionSettings, {
       access_token_ttl_seconds: config.sessionSettings.access_token_ttl_seconds,
     } satisfies WorkOSSessionSettings);
+  }
+
+  if (config.passwordPolicy !== undefined) {
+    store.setData(STORE_KEYS.passwordPolicy, {
+      minimum_length: config.passwordPolicy.minimum_length,
+      minimum_strength: config.passwordPolicy.minimum_strength,
+    } satisfies WorkOSPasswordPolicy);
   }
 }
 

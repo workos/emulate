@@ -47,6 +47,7 @@ export interface EmulatorSeedConfig {
   resourceIndicators?: WorkOSSeedConfig['resourceIndicators'];
   jwtTemplate?: WorkOSSeedConfig['jwtTemplate'];
   sessionSettings?: WorkOSSeedConfig['sessionSettings'];
+  passwordPolicy?: WorkOSSeedConfig['passwordPolicy'];
   multipleRoles?: WorkOSSeedConfig['multipleRoles'];
   featureFlags?: WorkOSSeedConfig['featureFlags'];
   directories?: WorkOSSeedConfig['directories'];

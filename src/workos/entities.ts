@@ -21,6 +21,17 @@ export interface WorkOSSessionSettings {
   access_token_ttl_seconds: number;
 }
 
+/**
+ * The environment's password policy, from the seed's `passwordPolicy`. Production keeps these two
+ * values in the environment's settings. An absent value uses the default in password-policy.ts.
+ */
+export interface WorkOSPasswordPolicy {
+  /** The minimum number of characters in a password. Production's default is 10. */
+  minimum_length?: number;
+  /** The minimum zxcvbn score, from 0 to 4. 0 turns the check off. Production's default is 3. */
+  minimum_strength?: number;
+}
+
 export interface WorkOSOrganization extends Entity {
   object: 'organization';
   name: string;

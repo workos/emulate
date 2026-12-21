@@ -58,7 +58,7 @@ export function userRoutes(ctx: RouteContext): void {
     const password = body.password as string | undefined;
     const importedHash = importedPasswordHash(body);
     if (password) {
-      const tooWeak = passwordStrengthError(password, email);
+      const tooWeak = passwordStrengthError(store, password, email);
       if (tooWeak) throw tooWeak;
     }
 
@@ -162,7 +162,7 @@ export function userRoutes(ctx: RouteContext): void {
     const importedHash = importedPasswordHash(body);
     if (importedHash !== undefined) updates.password_hash = importedHash;
     if ('password' in body && body.password) {
-      const tooWeak = passwordStrengthError(body.password as string, user.email);
+      const tooWeak = passwordStrengthError(store, body.password as string, user.email);
       if (tooWeak) throw tooWeak;
       updates.password_hash = hashPassword(body.password as string);
     }

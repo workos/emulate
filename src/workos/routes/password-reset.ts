@@ -361,7 +361,7 @@ function confirmPasswordReset(
   if (resetHasExpired(store, pr)) {
     errors.push({ code: 'password_reset_token_expired', message: 'The password reset token has expired.' });
   }
-  errors.push(...passwordPolicyErrors(newPassword, user.email));
+  errors.push(...passwordPolicyErrors(store, newPassword, user.email));
   if (errors.length > 0) {
     throw new WorkOSApiError(400, 'Could not reset password.', 'password_reset_error', errors);
   }

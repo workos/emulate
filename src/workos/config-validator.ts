@@ -11,6 +11,7 @@ import {
 } from './constants.js';
 import { AGENT_SESSION_SETTING_LIMITS } from './agent-sessions.js';
 import { importedPasswordHash } from './helpers.js';
+import { MAXIMUM_PASSWORD_LENGTH_IN_BYTES } from './password-policy.js';
 import { normalizeEmail, type NormalizedEmail } from './helpers.js';
 import { isValidResourceUri, resourceUrisEqual } from './authkit-oauth.js';
 import { normalizeDomain } from './domain-helpers.js';
@@ -1796,6 +1797,32 @@ export function validateSeedConfig(config: WorkOSSeedConfig): ConfigValidationRe
           path: 'sessionSettings.access_token_ttl_seconds',
           message: `must be a positive integer of at most ${MAX_ACCESS_TOKEN_TTL_SECONDS} seconds`,
           value: ttl,
+        });
+      }
+    }
+  }
+
+  // The password policy has no API, so a bad value can only arrive by seed. The check here makes
+  // `--validate-config` report it, before a password route uses it.
+  if (config.passwordPolicy !== undefined) {
+    const policy = config.passwordPolicy;
+    if (typeof policy !== 'object' || policy === null || Array.isArray(policy)) {
+      errors.push({ path: 'passwordPolicy', message: 'must be an object', value: policy });
+    } else {
+      const inRange = (value: unknown, maximum: number) =>
+        value === undefined || (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= maximum);
+      if (!inRange(policy.minimum_length, MAXIMUM_PASSWORD_LENGTH_IN_BYTES)) {
+        errors.push({
+          path: 'passwordPolicy.minimum_length',
+          message: `must be an integer from 0 to ${MAXIMUM_PASSWORD_LENGTH_IN_BYTES}`,
+          value: policy.minimum_length,
+        });
+      }
+      if (!inRange(policy.minimum_strength, 4)) {
+        errors.push({
+          path: 'passwordPolicy.minimum_strength',
+          message: 'must be an integer from 0 to 4, which is a zxcvbn score',
+          value: policy.minimum_strength,
         });
       }
     }

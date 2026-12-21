@@ -8,6 +8,8 @@ export const STORE_KEYS = {
   sessionSettings: 'session_settings',
   /** The seed's `multipleRoles`: the dashboard's "Multiple roles" environment setting. */
   multipleRoles: 'multiple_roles',
+  /** The seed's `passwordPolicy`: the dashboard's password policy, which has no API of its own. */
+  passwordPolicy: 'password_policy',
   interactiveAuth: 'interactiveAuth',
   /** Set alongside interactiveAuth when the AuthKit login page should also ask for a password. */
   interactivePassword: 'interactivePassword',
