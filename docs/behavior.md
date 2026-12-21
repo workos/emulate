@@ -81,6 +81,7 @@ emulator checks a password on its single thread, and at cost 14 one sign-in take
 | `password_salt_position` without `password_hash`                                             | 400    | `password_salt_position_requires_password_hash` |
 | `bcrypt` with a value that is not a bcrypt hash                                              | 400    | `invalid_password_hash`                         |
 | `bcrypt` with a cost above 12 (production accepts it)                                        | 400    | `invalid_password_hash` (emulator-only refusal) |
+| `password_salt_position` with a `bcrypt` hash                                                | 422    | `password_salt_position`                        |
 | `password_hash` or `password_hash_type` alone, or a type outside the spec's list             | 422    | `password_hash` / `password_hash_type`          |
 | `firebase-scrypt`, `ssha`, `ssha256`, `scrypt`, `pbkdf2`, `argon2` (production accepts them) | 422    | `password_hash_type` (emulator-only refusal)    |
 
