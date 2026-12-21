@@ -551,7 +551,7 @@ describe('Hosted password reset pages behind a public URL with a path', () => {
         users: [
           { email: 'prefixed@example.com', password: OLD_PASSWORD, email_verified: true },
           { email: 'unverified@example.com', password: OLD_PASSWORD, email_verified: false },
-          { email: 'two-orgs@example.com' },
+          { email: 'two-orgs@example.com', password: OLD_PASSWORD, email_verified: true },
         ],
         organizations: [
           { name: 'One', memberships: [{ email: 'two-orgs@example.com' }] },
@@ -626,7 +626,11 @@ describe('Hosted password reset pages behind a public URL with a path', () => {
     expect(actionOf(codePage)).toBe(`${PREFIX}/user_management/authorize`);
 
     const organizationPage = await (
-      await post(`${PREFIX}/user_management/authorize`, { email: 'two-orgs@example.com', redirect_uri: REDIRECT_URI })
+      await post(`${PREFIX}/user_management/authorize`, {
+        email: 'two-orgs@example.com',
+        password: OLD_PASSWORD,
+        redirect_uri: REDIRECT_URI,
+      })
     ).text();
     expect(organizationPage).toContain('Select an organization');
     expect(actionOf(organizationPage)).toBe(`${PREFIX}/user_management/authorize`);

@@ -105,7 +105,7 @@ export interface EmulatorOptions {
   /**
    * Serve login pages from the authorize endpoints instead of redirecting straight back with a
    * code, for browser-driven tests. `true` serves the email-only page; `{ password: true }` also
-   * asks a user who has a password for it, as hosted AuthKit does, and `{ hideAccounts: true }`
+   * asks for a password after the email, as hosted AuthKit does, and `{ hideAccounts: true }`
    * leaves the account list off the email page. See `InteractiveAuthOptions`.
    */
   interactiveAuth?: boolean | InteractiveAuthOptions;
@@ -128,9 +128,11 @@ export interface EmulatorOptions {
 
 export interface InteractiveAuthOptions {
   /**
-   * Ask a user who has a password for it after the email step, on its own page, before any
-   * organization selection. A user without a password is not asked. Off by default, because the
-   * one-step email page is what existing browser suites were written against.
+   * Ask for the password after the email step, on its own page, before any organization
+   * selection. Every user is asked, as hosted AuthKit asks without revealing whether the account
+   * has a password; a user without one cannot sign in this way, and any password fails as a wrong
+   * one does. Off by default, because the one-step email page is what existing browser suites
+   * were written against.
    */
   password?: boolean;
   /**

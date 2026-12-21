@@ -524,11 +524,12 @@ export function authRoutes(ctx: RouteContext): void {
 
     const interactive = store.getData<boolean>(STORE_KEYS.interactiveAuth);
 
-    // The password step. Hosted AuthKit asks a user who has a password for it straight after
-    // the email, before any organization question, and that order is kept here. Opt-in, because
-    // the one-step email page is what every existing browser suite was written against. Only a
-    // user who has a password is asked: a passwordless account has nothing to check, and a page
-    // demanding a secret nobody set would be a dead end rather than fidelity.
+    // The password step. Hosted AuthKit asks for the password straight after the email, before
+    // any organization question, and that order is kept here. Opt-in, because the one-step email
+    // page is what every existing browser suite was written against. Every account is asked, also
+    // one without a password, because hosted AuthKit does not reveal whether an account has one:
+    // no password matches such an account, and it fails as a wrong password does. Its way in is a
+    // password reset or another method, as in production.
     //
     // A verified login is remembered under a short-lived token rather than re-sent, so no later
     // page carries the password, and a POST that arrives without a valid token lands back on the
@@ -570,7 +571,7 @@ export function authRoutes(ctx: RouteContext): void {
       return loginToken;
     };
 
-    if (interactive && store.getData<boolean>(STORE_KEYS.interactivePassword) && user.password_hash) {
+    if (interactive && store.getData<boolean>(STORE_KEYS.interactivePassword)) {
       const key = pendingToken ? `${STORE_KEY_PREFIXES.interactiveLogin}${pendingToken}` : null;
       let verified = key ? store.getData<InteractiveLogin>(key) : undefined;
       if (key && verified && isExpired(verified.expires_at)) {
@@ -625,7 +626,7 @@ export function authRoutes(ctx: RouteContext): void {
 
         if (password === null) return c.html(page());
 
-        if (!verifyPassword(password, user.password_hash)) {
+        if (!user.password_hash || !verifyPassword(password, user.password_hash)) {
           failStep('Password', { code: 'invalid_credentials', message: `Invalid credentials for '${user.email}'.` });
           return c.html(page('Incorrect password. Try again.'), 401);
         }

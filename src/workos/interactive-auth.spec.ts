@@ -129,6 +129,24 @@ describe('Interactive Auth Mode', () => {
     expect(location).toContain('state=test_state');
   });
 
+  it('signs in a user without a password by email alone when the password step is off', async () => {
+    const created = await fetch(`${emulator.url}/user_management/users`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${emulator.apiKey}` },
+      body: JSON.stringify({ email: 'nopassword@example.com' }),
+    });
+    expect(created.status).toBe(201);
+
+    const res = await fetch(`${emulator.url}/user_management/authorize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ email: 'nopassword@example.com', redirect_uri: 'http://localhost:3000/callback' }),
+      redirect: 'manual',
+    });
+    expect(res.status).toBe(302);
+    expect(res.headers.get('location')).toContain('code=');
+  });
+
   it('should return error for missing redirect_uri in interactive mode', async () => {
     const res = await fetch(`${emulator.url}/sso/authorize?client_id=test&state=test`, { redirect: 'manual' });
 
@@ -400,10 +418,37 @@ describe('Interactive Auth Mode with the password step', () => {
     expect(html).not.toMatch(/href="[^"]*email=/);
   });
 
-  it('skips the page for a user without a password', async () => {
-    const res = await submit({ email: 'open@example.com' });
-    expect(res.status).toBe(302);
-    expect(res.headers.get('location')).toContain('code=');
+  it('asks a user without a password for one too, on the same page a user with one gets', async () => {
+    const page = async (email: string) => {
+      const res = await submit({ email });
+      expect(res.status).toBe(200);
+      // The email can also appear URL-encoded, for example in a `login_hint` link.
+      return (await res.text()).replaceAll(encodeURIComponent(email), '<email>').replaceAll(email, '<email>');
+    };
+    // Hosted AuthKit does not reveal whether an account has a password, so the two pages match.
+    const passwordless = await page('open@example.com');
+    expect(passwordless).toContain('name="password"');
+    expect(passwordless).toBe(await page('locked@example.com'));
+  });
+
+  it('refuses any password for a user without one, as it refuses a wrong password', async () => {
+    const before = authEvents().length;
+    for (const password of ['anything', '']) {
+      const res = await submit({ email: 'open@example.com', password });
+      expect(res.status).toBe(401);
+      const html = await res.text();
+      expect(html).toContain('role="alert"');
+      expect(html).toContain('Incorrect password. Try again.');
+      expect(html).toContain('aria-invalid="true"');
+      expect(res.headers.get('location')).toBeNull();
+    }
+
+    const failed = authEvents().slice(before);
+    expect(failed.map((e) => e.event)).toEqual(['authentication.password_failed', 'authentication.password_failed']);
+    expect(failed[0].data).toMatchObject({
+      email: 'open@example.com',
+      error: { code: 'invalid_credentials', message: "Invalid credentials for 'open@example.com'." },
+    });
   });
 
   it('re-renders with an inline error on a wrong password and emits authentication.password_failed', async () => {

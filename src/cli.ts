@@ -80,8 +80,8 @@ Options:
                       doubles up to this value (default: 10000).
   --interactive, -i   Show login pages for SSO/AuthKit (for E2E browser testing)
   --interactive-password
-                      Also ask a user who has a password for it on the AuthKit login page, as
-                      hosted AuthKit does (implies --interactive)
+                      Also ask for a password on the AuthKit login page, as hosted AuthKit
+                      does; a user without one cannot sign in there (implies --interactive)
   --hide-accounts     Leave the account list off the AuthKit login page, so it shows only the
                       email field, as hosted AuthKit does (implies --interactive)
   --validate-config   Validate seed config file without starting server
