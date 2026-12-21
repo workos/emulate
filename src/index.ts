@@ -12,6 +12,7 @@ import {
 } from './core/index.js';
 import { workosPlugin, seedFromConfig, type WorkOSSeedConfig } from './workos/index.js';
 import { STORE_KEYS } from './workos/constants.js';
+import { WEBHOOK_RETRY_CONFIG_KEY, type EventBus } from './workos/event-bus.js';
 import { normalizeRedirectHosts } from './workos/helpers.js';
 import { serve } from '@hono/node-server';
 import { parseJsonBody } from './core/index.js';
@@ -45,6 +46,7 @@ export interface EmulatorSeedConfig {
   resourceIndicators?: WorkOSSeedConfig['resourceIndicators'];
   jwtTemplate?: WorkOSSeedConfig['jwtTemplate'];
   sessionSettings?: WorkOSSeedConfig['sessionSettings'];
+  multipleRoles?: WorkOSSeedConfig['multipleRoles'];
   featureFlags?: WorkOSSeedConfig['featureFlags'];
   directories?: WorkOSSeedConfig['directories'];
   agentBlueprints?: WorkOSSeedConfig['agentBlueprints'];
@@ -92,9 +94,18 @@ export interface EmulatorOptions {
   /**
    * Serve login pages from the authorize endpoints instead of redirecting straight back with a
    * code, for browser-driven tests. `true` serves the email-only page; `{ password: true }` also
-   * asks a user who has a password for it, as hosted AuthKit does. See `InteractiveAuthOptions`.
+   * asks a user who has a password for it, as hosted AuthKit does, and `{ hideAccounts: true }`
+   * leaves the account list off the email page. See `InteractiveAuthOptions`.
    */
   interactiveAuth?: boolean | InteractiveAuthOptions;
+  /**
+   * How webhook deliveries are retried. A delivery that fails (no 2xx within 5 seconds) is retried
+   * `maxRetries` times, waiting `initialDelayMs` before the first retry and multiplying the wait by
+   * `backoffMultiplier` up to `maxDelayMs`. By default the emulator retries 3 times, starting at 1 s
+   * and doubling up to 10 s. Production retries with backoff for about three days. Raise `maxRetries`
+   * and `maxDelayMs` to model a receiver that recovers late. Omitted fields keep their defaults.
+   * Inspect failures with `getDeadLetterQueue()`. Both `close()` and `reset()` cancel pending retries.
+   */
   webhookRetryConfig?: {
     maxRetries?: number;
     initialDelayMs?: number;
@@ -111,6 +122,21 @@ export interface InteractiveAuthOptions {
    * one-step email page is what existing browser suites were written against.
    */
   password?: boolean;
+  /**
+   * Leave the "Pick an account" list off the AuthKit email page, so it shows only the email field,
+   * as hosted AuthKit does. Typing an address signs in exactly as before. For an instance shared
+   * by many people or holding many users, where the list is long and shows every address to every
+   * visitor. Off by default.
+   */
+  hideAccounts?: boolean;
+}
+
+export interface WebhookDeadLetter {
+  endpointId: string;
+  endpointUrl: string;
+  eventId: string;
+  event: string;
+  error: string;
 }
 
 export interface Emulator {
@@ -123,6 +149,10 @@ export interface Emulator {
   addErrorHook(hook: ErrorHookInput): ErrorHook;
   removeErrorHook(id: string): boolean;
   listErrorHooks(): ErrorHook[];
+  /** Snapshot of the last 100 webhook deliveries that exhausted their retries, oldest first. */
+  getDeadLetterQueue(): WebhookDeadLetter[];
+  /** Forget recorded failures without interrupting pending deliveries. Reset and close also clear them. */
+  clearDeadLetterQueue(): void;
 }
 
 export async function createEmulator(options: EmulatorOptions = {}): Promise<Emulator> {
@@ -155,6 +185,11 @@ export async function createEmulator(options: EmulatorOptions = {}): Promise<Emu
     signingKey: options.signingKey,
   });
 
+  validateWebhookRetryConfig(options.webhookRetryConfig);
+  // Taken now, because store.reset() drops the store's reference to it, and close() after a
+  // reset still has to cancel its retries.
+  const eventBus = store.getData<EventBus>(STORE_KEYS.eventBus);
+
   // Normalized here so a malformed host fails at startup instead of never matching a request.
   const allowedRedirectHosts = normalizeRedirectHosts(options.allowedRedirectHosts ?? []);
 
@@ -167,9 +202,12 @@ export async function createEmulator(options: EmulatorOptions = {}): Promise<Emu
       if (typeof options.interactiveAuth === 'object' && options.interactiveAuth.password) {
         store.setData(STORE_KEYS.interactivePassword, true);
       }
+      if (typeof options.interactiveAuth === 'object' && options.interactiveAuth.hideAccounts) {
+        store.setData(STORE_KEYS.interactiveHideAccounts, true);
+      }
     }
     if (allowedRedirectHosts.length > 0) store.setData(STORE_KEYS.allowedRedirectHosts, allowedRedirectHosts);
-    if (options.webhookRetryConfig) store.setData('webhookRetryConfig', options.webhookRetryConfig);
+    if (options.webhookRetryConfig) store.setData(WEBHOOK_RETRY_CONFIG_KEY, options.webhookRetryConfig);
     if (options.webhookDebugMode) store.setData('webhookDebugMode', true);
   };
   applyOptionData();
@@ -296,6 +334,8 @@ export async function createEmulator(options: EmulatorOptions = {}): Promise<Emu
           'If you need authentication events after reset, create a new emulator instance instead.',
       );
       cancelPendingDelays(store);
+      eventBus?.cancelPendingDeliveries();
+      eventBus?.clearDeadLetterQueue();
       store.reset();
       // store.reset() drops the apiKeyMap data entry, but the auth middleware still holds
       // the original `apiKeys` object by reference. Restore that same object in place (to
@@ -315,6 +355,10 @@ export async function createEmulator(options: EmulatorOptions = {}): Promise<Emu
     close() {
       // A delay in flight holds its connection open, and `server.close()` waits for it.
       cancelPendingDelays(store);
+      // A webhook retry waiting out its backoff holds a timer that would outlive the server, and a
+      // request the server is still finishing could start a new delivery: stop them for good.
+      eventBus?.stopDeliveries();
+      eventBus?.clearDeadLetterQueue();
       return closeServers();
     },
     addErrorHook(hook: ErrorHookInput): ErrorHook {
@@ -326,5 +370,40 @@ export async function createEmulator(options: EmulatorOptions = {}): Promise<Emu
     listErrorHooks(): ErrorHook[] {
       return getErrorHooks(store);
     },
+    getDeadLetterQueue() {
+      return (eventBus?.getDeadLetterQueue() ?? []).map(({ endpoint, event, error }) => ({
+        endpointId: endpoint.id,
+        endpointUrl: endpoint.endpoint_url,
+        eventId: event.id,
+        event: event.event,
+        error: error.message,
+      }));
+    },
+    clearDeadLetterQueue() {
+      eventBus?.clearDeadLetterQueue();
+    },
   };
+}
+
+/** `setTimeout` fires at once for a delay above this value, so a longer backoff would not wait at all. */
+const MAX_TIMER_MS = 2_147_483_647;
+
+/** Fail at startup on a retry setting the bus could not honour, rather than at the first failed delivery. */
+function validateWebhookRetryConfig(config: EmulatorOptions['webhookRetryConfig']): void {
+  if (!config) return;
+  const { maxRetries, initialDelayMs, maxDelayMs, backoffMultiplier } = config;
+  if (maxRetries !== undefined && (!Number.isSafeInteger(maxRetries) || maxRetries < 0)) {
+    throw new RangeError('webhookRetryConfig.maxRetries must be a non-negative integer');
+  }
+  for (const [name, value] of [
+    ['initialDelayMs', initialDelayMs],
+    ['maxDelayMs', maxDelayMs],
+  ] as const) {
+    if (value !== undefined && (!Number.isSafeInteger(value) || value < 0 || value > MAX_TIMER_MS)) {
+      throw new RangeError(`webhookRetryConfig.${name} must be an integer from 0 to ${MAX_TIMER_MS}`);
+    }
+  }
+  if (backoffMultiplier !== undefined && (!Number.isFinite(backoffMultiplier) || backoffMultiplier < 1)) {
+    throw new RangeError('webhookRetryConfig.backoffMultiplier must be a number of at least 1');
+  }
 }

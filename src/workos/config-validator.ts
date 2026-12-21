@@ -10,6 +10,7 @@ import {
   MAX_ACCESS_TOKEN_TTL_SECONDS,
 } from './constants.js';
 import { AGENT_SESSION_SETTING_LIMITS } from './agent-sessions.js';
+import { importedPasswordHash } from './helpers.js';
 import { normalizeEmail, type NormalizedEmail } from './helpers.js';
 import { isValidResourceUri, resourceUrisEqual } from './authkit-oauth.js';
 import { normalizeDomain } from './domain-helpers.js';
@@ -102,6 +103,20 @@ export function validateSeedConfig(config: WorkOSSeedConfig): ConfigValidationRe
             message: 'password must be a string if provided',
             value: user.password,
           });
+        }
+        if (user.password_hash !== undefined || user.password_hash_type !== undefined) {
+          // The rules POST /user_management/users applies, so a seed fails at boot with the reason
+          // the API would give rather than seeding a user no password can sign in.
+          try {
+            importedPasswordHash({ ...user });
+          } catch (error) {
+            const reasons = (error as { errors?: Array<{ code: string }> }).errors;
+            // No `value`: the boot error is printed to the console and the hash is a credential.
+            errors.push({
+              path: `users[${index}].password_hash`,
+              message: reasons?.length ? reasons.map((reason) => reason.code).join('; ') : (error as Error).message,
+            });
+          }
         }
         if (user.email_verified !== undefined && typeof user.email_verified !== 'boolean') {
           errors.push({
@@ -349,6 +364,12 @@ export function validateSeedConfig(config: WorkOSSeedConfig): ConfigValidationRe
                   errors.push({
                     path: `organizations[${index}].memberships[${mIndex}].roles`,
                     message: 'use either role or roles for a membership, not both',
+                    value: membership.roles,
+                  });
+                } else if (config.multipleRoles === false && new Set(roles).size > 1) {
+                  errors.push({
+                    path: `organizations[${index}].memberships[${mIndex}].roles`,
+                    message: 'a membership holds one role while multipleRoles is false',
                     value: membership.roles,
                   });
                 }
@@ -1756,6 +1777,10 @@ export function validateSeedConfig(config: WorkOSSeedConfig): ConfigValidationRe
         errors.push({ path: 'jwtTemplate.content', message: problem, value: config.jwtTemplate.content });
       }
     }
+  }
+
+  if (config.multipleRoles !== undefined && typeof config.multipleRoles !== 'boolean') {
+    errors.push({ path: 'multipleRoles', message: 'must be a boolean', value: config.multipleRoles });
   }
 
   // The Sessions tab has no API, so a bad lifetime can only arrive by seed; checking it here

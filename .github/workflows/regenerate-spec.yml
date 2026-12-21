@@ -1,0 +1,101 @@
+name: Regenerate spec catalogs
+
+# A Renovate bump of @workos/openapi-spec changes package.json and bun.lock only. The
+# catalogs under src/workos/generated and the table in SUPPORTED.md come from the spec,
+# so the codegen checks in ci.yml fail that PR. This workflow adds the generated files
+# to the PR. CI then runs on the new commit, and the PR merges automatically when CI
+# passes.
+#
+# The workflow does not change test/spec-conformance/baseline.txt. A bump that causes a
+# new conformance finding fails the tests, and that PR waits for a person.
+on:
+  pull_request:
+    branches: [main]
+    paths: [package.json, bun.lock]
+
+permissions: {}
+
+# The push below starts a second run. That run waits for this one, then finds no diff.
+concurrency:
+  group: regenerate-spec-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  regenerate:
+    name: Regenerate spec catalogs
+    # Only the Renovate branch for the spec, and only from this repository.
+    if: >-
+      github.head_ref == 'renovate/openapi-spec'
+      && github.event.pull_request.user.login == 'renovate[bot]'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # The branch, not the merge commit: the last step adds a commit to the branch.
+          ref: ${{ github.head_ref }}
+          persist-credentials: false
+
+      - name: Setup Socket Firewall
+        uses: workos/setup-socket-firewall@ca93dd8aa351f54f4729fe3377a9be23c631c25d
+        with:
+          token: ${{ secrets.PUBLIC_SOCKET_FIREWALL_TOKEN }}
+          allow-external-fork-fallback: true
+          configure-bun: true
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+
+      - name: Install
+        run: bun install --frozen-lockfile
+
+      # The same commands as the two codegen checks in ci.yml.
+      - name: Regenerate
+        id: regenerate
+        run: |
+          bun run gen:events
+          bun run gen:shapes
+          bun run gen:query-params
+          bun run gen:supported
+          if [ -z "$(git status --porcelain -- src/workos/generated SUPPORTED.md)" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # GitHub does not start workflows for a push made with GITHUB_TOKEN, and the PR
+      # needs CI on the new commit. A push made with the SDK automation bot token starts
+      # them. release.yml uses the same GitHub App, so this adds no secret.
+      - name: Mint a token for the SDK automation bot
+        if: steps.regenerate.outputs.changed == 'true'
+        id: app-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.SDK_BOT_APP_ID }}
+          private-key: ${{ secrets.SDK_BOT_PRIVATE_KEY }}
+          owner: workos
+          repositories: emulate
+          permission-contents: write
+
+      # renovate.json lists this author in gitIgnoredAuthors, so Renovate continues to
+      # rebase and update the branch. The push is not forced: if Renovate moved the
+      # branch in the meantime, this step fails and the run for the new commit does the
+      # work.
+      - name: Commit and push the generated files
+        if: steps.regenerate.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          HEAD_REF: ${{ github.head_ref }}
+          # Skip the pre-push hook. The lint workflow does the same checks on the PR.
+          HUSKY: 0
+        run: |
+          version="$(jq -r .version node_modules/@workos/openapi-spec/package.json)"
+          git config user.name "workos-sdk-automation[bot]"
+          git config user.email "255426317+workos-sdk-automation[bot]@users.noreply.github.com"
+          git add src/workos/generated SUPPORTED.md
+          git commit --quiet -m "chore(spec): regenerate catalogs for openapi-spec ${version}"
+          git push --quiet "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:refs/heads/${HEAD_REF}"
