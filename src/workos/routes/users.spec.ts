@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach } from 'bun:test';
+import bcrypt from 'bcryptjs';
 import { BadRequestException } from '@workos-inc/node';
 import { createServer, type ApiKeyMap, type Store } from '../../core/index.js';
 import { workosPlugin } from '../index.js';
+import { MAX_IMPORTED_BCRYPT_COST } from '../helpers.js';
 import { getWorkOSStore } from '../store.js';
 import { sdkClient } from '../sdk.test-utils.js';
 
@@ -265,6 +267,157 @@ describe('User routes', () => {
         body: JSON.stringify({ password: 'an even better passphrase' }),
       });
       expect(strong.status).toBe(200);
+    });
+  });
+
+  describe('imported password hashes', () => {
+    // Cost 4, the lowest bcrypt allows, keeps the suite fast; the cost is part of the hash.
+    const BCRYPT_HASH = bcrypt.hashSync('imported passphrase', 4);
+    const create = (body: Record<string, unknown>) =>
+      req('/user_management/users', { method: 'POST', body: JSON.stringify(body) });
+    const update = (id: string, body: Record<string, unknown>) =>
+      req(`/user_management/users/${id}`, { method: 'PUT', body: JSON.stringify(body) });
+    const signIn = (email: string, password: string) =>
+      app.request('/user_management/authenticate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          grant_type: 'password',
+          client_id: 'client_test',
+          client_secret: 'sk_test_users',
+          email,
+          password,
+        }),
+      });
+
+    it('signs in with the password behind a bcrypt hash given on create', async () => {
+      const res = await create({
+        email: 'hashed@test.com',
+        email_verified: true,
+        password_hash: BCRYPT_HASH,
+        password_hash_type: 'bcrypt',
+      });
+      expect(res.status).toBe(201);
+      expect((await json(res)).password_hash).toBeUndefined();
+
+      expect((await signIn('hashed@test.com', 'imported passphrase')).status).toBe(200);
+      const wrong = await signIn('hashed@test.com', 'not the passphrase');
+      expect(wrong.status).toBe(400);
+      expect((await json(wrong)).code).toBe('invalid_credentials');
+    });
+
+    it('replaces the password with a bcrypt hash given on update', async () => {
+      const user = await json(
+        await create({ email: 'rehashed@test.com', email_verified: true, password: 'correct horse battery staple' }),
+      );
+      const res = await update(user.id, { password_hash: BCRYPT_HASH, password_hash_type: 'bcrypt' });
+      expect(res.status).toBe(200);
+
+      expect((await signIn('rehashed@test.com', 'imported passphrase')).status).toBe(200);
+      expect((await signIn('rehashed@test.com', 'correct horse battery staple')).status).toBe(400);
+    });
+
+    it('accepts every bcrypt prefix and does not apply the password policy to the hash', async () => {
+      // `test123` fails the policy as a plain password; its hash is imported as it is.
+      for (const prefix of ['$2a$', '$2b$', '$2y$']) {
+        const hash = bcrypt.hashSync('test123', 4).replace(/^\$2[ab]\$/, prefix);
+        const email = `prefix-${prefix.replaceAll('$', '')}@test.com`;
+        expect(
+          (await create({ email, email_verified: true, password_hash: hash, password_hash_type: 'bcrypt' })).status,
+        ).toBe(201);
+        expect((await signIn(email, 'test123')).status).toBe(200);
+      }
+    });
+
+    it('verifies a legacy $2$ hash, which bcryptjs alone rejects for its length', async () => {
+      // passlib's known $2$ vector: the password `test` at cost 4. A $2$ hash is 59 characters.
+      const legacy = '$2$04$5BJqKfqMQvV7nS.yUguNcuRfMMOXK0xPWavM7pOzjEi5ze5T1k8/S';
+      const email = 'legacy-2' + '@test.com';
+      const res = await create({ email, email_verified: true, password_hash: legacy, password_hash_type: 'bcrypt' });
+      expect(res.status).toBe(201);
+      expect((await signIn(email, 'test')).status).toBe(200);
+      expect((await signIn(email, 'Test')).status).toBe(400);
+    });
+
+    it('accepts a bcrypt cost up to the cap and refuses one above it', async () => {
+      // Only the cost digits change: the format check and the cap read the hash, not the digest.
+      const atCost = (cost: number) => BCRYPT_HASH.replace('$04$', `$${String(cost).padStart(2, '0')}$`);
+      const atCap = await create({
+        email: 'cost-cap' + '@test.com',
+        password_hash: atCost(MAX_IMPORTED_BCRYPT_COST),
+        password_hash_type: 'bcrypt',
+      });
+      expect(atCap.status).toBe(201);
+
+      const aboveCap = await create({
+        email: 'cost-above-cap' + '@test.com',
+        password_hash: atCost(MAX_IMPORTED_BCRYPT_COST + 1),
+        password_hash_type: 'bcrypt',
+      });
+      expect(aboveCap.status).toBe(400);
+      const body = await json(aboveCap);
+      expect(body.code).toBe('invalid_password_hash');
+      expect(body.message).toContain(`at most ${MAX_IMPORTED_BCRYPT_COST}`);
+
+      const updated = await update((await json(atCap)).id, {
+        password_hash: atCost(MAX_IMPORTED_BCRYPT_COST + 1),
+        password_hash_type: 'bcrypt',
+      });
+      expect(updated.status).toBe(400);
+      expect((await json(updated)).code).toBe('invalid_password_hash');
+    });
+
+    it('refuses a malformed bcrypt hash with invalid_password_hash', async () => {
+      for (const hash of ['not-a-hash', BCRYPT_HASH.slice(0, -1), BCRYPT_HASH.replace('$04$', '$03$'), '$1$abc']) {
+        const res = await create({ email: 'malformed@test.com', password_hash: hash, password_hash_type: 'bcrypt' });
+        expect(res.status).toBe(400);
+        expect((await json(res)).code).toBe('invalid_password_hash');
+      }
+      expect((await json(await req('/user_management/users'))).data).toHaveLength(0);
+    });
+
+    it('refuses a type outside the spec, and the production types the emulator cannot verify', async () => {
+      for (const type of ['md5', 'scrypt', 'argon2']) {
+        const res = await create({ email: 'typed@test.com', password_hash: BCRYPT_HASH, password_hash_type: type });
+        expect(res.status).toBe(422);
+        const body = await json(res);
+        expect(body).toMatchObject({ message: 'Validation failed', code: 'unprocessable_entity' });
+        expect(body.errors[0].field).toBe('password_hash_type');
+      }
+    });
+
+    it('requires the hash and its type together', async () => {
+      const noType = await create({ email: 'pair@test.com', password_hash: BCRYPT_HASH });
+      expect(noType.status).toBe(422);
+      expect((await json(noType)).errors[0].field).toBe('password_hash_type');
+
+      const noHash = await create({ email: 'pair@test.com', password_hash_type: 'bcrypt' });
+      expect(noHash.status).toBe(422);
+      expect((await json(noHash)).errors[0].field).toBe('password_hash');
+    });
+
+    it('refuses a password together with a hash, as production does', async () => {
+      const both = await create({
+        email: 'both@test.com',
+        password: 'correct horse battery staple',
+        password_hash: BCRYPT_HASH,
+        password_hash_type: 'bcrypt',
+      });
+      expect(both.status).toBe(400);
+      expect((await json(both)).code).toBe('password_and_password_hash_provided');
+
+      const withType = await create({
+        email: 'both@test.com',
+        password: 'correct horse battery staple',
+        password_hash_type: 'bcrypt',
+      });
+      expect(withType.status).toBe(400);
+      expect((await json(withType)).code).toBe('password_and_password_hash_type_provided');
+
+      const user = await json(await create({ email: 'salted@test.com' }));
+      const salt = await update(user.id, { password_salt_position: 'prefix' });
+      expect(salt.status).toBe(400);
+      expect((await json(salt)).code).toBe('password_salt_position_requires_password_hash');
     });
   });
 
