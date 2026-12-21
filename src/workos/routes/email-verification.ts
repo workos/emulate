@@ -20,14 +20,29 @@ export function emailVerificationRoutes(ctx: RouteContext): void {
     return c.json(formatEmailVerification(ev));
   });
 
+  /**
+   * Production answers `200` with `{ user }`, the `SendVerificationEmailResponse` that the SDKs
+   * unwrap, and sends the code by email. The emulator sends no email. A caller gets the code as an
+   * application does in production: the `email_verification.created` event has the id, and
+   * `GET /user_management/email_verification/{id}` returns the code.
+   */
   app.post('/user_management/users/:id/email_verification/send', (c) => {
     const user = ws.users.get(c.req.param('id'));
     if (!user) throw notFound('User', c.req.param('id'));
 
-    // Retires any earlier code: only the latest is ever compared, here and at the grant.
-    const ev = issueEmailVerificationCode(ws, user);
+    // Production refuses a verified user before it sends (`EmailAlreadyVerifiedException`).
+    if (user.email_verified) {
+      throw new WorkOSApiError(
+        400,
+        `User email address '${user.email}' has already been verified.`,
+        'email_already_verified',
+      );
+    }
 
-    return c.json(formatEmailVerification(ev), 201);
+    // Retires any earlier code: only the latest is ever compared, here and at the grant.
+    issueEmailVerificationCode(ws, user);
+
+    return c.json({ user: formatUser(user) });
   });
 
   /**

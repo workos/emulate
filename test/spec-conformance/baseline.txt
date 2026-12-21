@@ -218,7 +218,6 @@ POST /user_management/organization_memberships 422 response /code const: must be
 POST /user_management/password_reset 201 request /email format: must match format "email"
 POST /user_management/password_reset 400 status undocumented
 POST /user_management/redirect_uris 201 response / required: default
-POST /user_management/users/{id}/email_verification/send 201 status undocumented
 POST /user_management/users/{user_id}/connected_accounts/{slug} 422 response / anyOf: must match a schema in anyOf
 POST /user_management/users/{user_id}/connected_accounts/{slug} 422 response / required: errors
 POST /user_management/users/{user_id}/connected_accounts/{slug} 422 response /code const: must be equal to constant

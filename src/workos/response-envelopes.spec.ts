@@ -45,6 +45,7 @@ type App = ReturnType<typeof createServer>['app'];
 interface Fixtures {
   organizationId: string;
   userId: string;
+  unverifiedUserId: string;
   membershipId: string;
   clientId: string;
   connectionId: string;
@@ -101,7 +102,7 @@ const CASES: readonly EnvelopeCase[] = [
   },
   {
     operation: 'POST /user_management/users/{id}/email_verification/send',
-    request: (app, f) => post(`/user_management/users/${f.userId}/email_verification/send`)(app),
+    request: (app, f) => post(`/user_management/users/${f.unverifiedUserId}/email_verification/send`)(app),
   },
   {
     operation: 'POST /authorization/organization_memberships/{organization_membership_id}/check',
@@ -191,29 +192,10 @@ const CASES: readonly EnvelopeCase[] = [
  * tracked gap — closing one forces deleting its entry here, and any *new* gap
  * fails the build.
  */
-const KNOWN_MISSING_REQUIRED: Record<string, readonly string[]> = {
-  // The emulator returns the `email_verification` resource — including its `code` — so a
-  // test harness can complete the flow without an email channel. Production returns
-  // `{ user }` and delivers the code out of band, which a local emulator cannot do. This
-  // is the same deliberate trade as magic auth; see the SECRET_FIELDS scope note in
-  // response-shapes.spec.ts.
-  'POST /user_management/users/{id}/email_verification/send': ['user'],
-};
+const KNOWN_MISSING_REQUIRED: Record<string, readonly string[]> = {};
 
 /** Top-level fields the emulator returns that the spec envelope does not define. */
-const KNOWN_EXTRA_FIELDS: Record<string, readonly string[]> = {
-  // Same trade as above: the whole email_verification resource, in place of `{ user }`.
-  'POST /user_management/users/{id}/email_verification/send': [
-    'object',
-    'id',
-    'user_id',
-    'email',
-    'code',
-    'expires_at',
-    'created_at',
-    'updated_at',
-  ],
-};
+const KNOWN_EXTRA_FIELDS: Record<string, readonly string[]> = {};
 
 describe('response envelope conformance (route bodies vs OpenAPI spec)', () => {
   const bodies = new Map<string, Record<string, unknown>>();
@@ -224,8 +206,9 @@ describe('response envelope conformance (route bodies vs OpenAPI spec)', () => {
       organizations: [{ name: 'Acme Corp' }],
       // A seeded factor, so the factor list is a non-empty page whatever order the cases run in,
       // and the legacy `/auth/factors/{id}` routes have a factor to read and challenge.
-      // Bob is only for the password reset create case: a new reset replaces the earlier resets
-      // of its user, and the resets below are for Alice.
+      // Bob is for two cases that must not touch Alice. The password reset create case replaces
+      // the earlier resets of its user, and the resets below are for Alice. The email verification
+      // send case needs an unverified user, and the reset confirm case verifies Alice.
       users: [{ email: 'alice@acme.com', password: 'secret123', totp: true }, { email: 'bob@acme.com' }],
       permissions: [{ slug: 'posts:read', name: 'Read Posts' }],
       roles: [{ slug: 'member', name: 'Member', permissions: ['posts:read'] }],
@@ -298,6 +281,7 @@ describe('response envelope conformance (route bodies vs OpenAPI spec)', () => {
     const fixtures: Fixtures = {
       organizationId,
       userId,
+      unverifiedUserId: ws.users.findOneBy('email', 'bob@acme.com')!.id,
       membershipId,
       clientId: 'client_billing',
       connectionId: ws.connections.findOneBy('name', 'Acme SSO')!.id,
