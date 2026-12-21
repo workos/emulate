@@ -116,13 +116,16 @@ export function passwordResetRoutes(ctx: RouteContext, eventBus: EventBus): void
     const form = await c.req.parseBody();
     const field = (name: string) => (typeof form[name] === 'string' ? (form[name] as string) : '');
     const resetToken = field('token');
-    const chosen = field('new_password');
     const pr = findReset(ws, resetToken);
+    if (!pr || !ws.users.get(pr.user_id)) return c.html(INVALID_LINK_PAGE, 404);
+    if (isExpired(pr.expires_at)) return c.html(EXPIRED_LINK_PAGE, 400);
+
+    const chosen = field('new_password');
     const page = (error: string) =>
       renderResetPasswordPage({
         token: resetToken,
         formAction: publicPath(RESET_PASSWORD_FORM_PATH),
-        email: pr?.email,
+        email: pr.email,
         error,
       });
 
@@ -130,7 +133,7 @@ export function passwordResetRoutes(ctx: RouteContext, eventBus: EventBus): void
     // Checked before the token is spent, so a typo costs the user nothing but a retry.
     if (chosen !== field('password_match')) return c.html(page('Passwords do not match.'), 400);
     // Read before the confirm, which drops it along with the reset.
-    const signIn = pr ? store.getData<string>(`${STORE_KEY_PREFIXES.passwordResetSignIn}${pr.id}`) : undefined;
+    const signIn = store.getData<string>(`${STORE_KEY_PREFIXES.passwordResetSignIn}${pr.id}`);
     try {
       confirmPasswordReset(ctx, resetToken, chosen, eventBus);
     } catch (error) {

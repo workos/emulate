@@ -200,6 +200,33 @@ describe('Hosted password reset pages', () => {
       expect((await signIn('reset-expired@example.com', OLD_PASSWORD)).status).toBe(302);
     });
 
+    it('rejects unknown, used, and expired links before checking the password fields', async () => {
+      const used = await requestReset('reset-form@example.com');
+      expect((await submitReset(used.password_reset_token, NEW_PASSWORD)).status).toBe(302);
+      const expired = await requestReset('reset-expired@example.com');
+      const record = ws()
+        .passwordResets.all()
+        .find((r) => r.password_reset_token === expired.password_reset_token)!;
+      ws().passwordResets.update(record.id, { expires_at: new Date(0).toISOString() });
+
+      for (const [token, status, message] of [
+        ['nope', 404, 'not valid'],
+        [used.password_reset_token, 404, 'already been used'],
+        [expired.password_reset_token, 400, 'expired'],
+      ] as const) {
+        for (const [password, match] of [
+          ['', ''],
+          [NEW_PASSWORD, 'wrong-match'],
+        ]) {
+          const response = await submitReset(token, password, match);
+          expect(response.status).toBe(status);
+          const page = await response.text();
+          expect(page).toContain(message);
+          expect(page).not.toContain('name="new_password"');
+        }
+      }
+    });
+
     it('leaves the JSON confirm endpoint as it was: it still needs an API key and answers JSON', async () => {
       const reset = await requestReset('reset-api@example.com');
       const body = { token: reset.password_reset_token, new_password: NEW_PASSWORD };
