@@ -998,15 +998,12 @@ export const EVENT_DATA_REQUIREMENTS: Record<string, { type?: string; status?: s
       ],
     },
     'issuer_trust.created': {
-      type: 'claude',
       required: ['object', 'id', 'organization_id', 'type', 'issuer', 'enabled', 'created_at', 'updated_at'],
     },
     'issuer_trust.deleted': {
-      type: 'claude',
       required: ['object', 'id', 'organization_id', 'type', 'issuer', 'enabled', 'created_at', 'updated_at'],
     },
     'issuer_trust.updated': {
-      type: 'claude',
       required: ['object', 'id', 'organization_id', 'type', 'issuer', 'enabled', 'created_at', 'updated_at'],
     },
     'magic_auth.created': { required: ['object', 'id', 'user_id', 'email', 'expires_at', 'created_at', 'updated_at'] },
