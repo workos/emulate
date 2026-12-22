@@ -242,6 +242,24 @@ describe('Hosted sign-in browser session', () => {
     await showsForm(await authorize(cookie));
   });
 
+  it('stays signed out when a resumed code is exchanged after its session was revoked', async () => {
+    const { location, cookie } = await signIn(ADA);
+    const { sessionId } = await exchange(location);
+    const resumed = await authorize(cookie);
+    expect(resumed.status).toBe(302);
+
+    const revoke = await fetch(`${emulator.url}/user_management/sessions/revoke`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${emulator.apiKey}` },
+      body: JSON.stringify({ session_id: sessionId }),
+    });
+    expect(revoke.status).toBe(200);
+
+    // The code still works for the app, but the browser is not signed in again.
+    await exchange(resumed.headers.get('location') ?? '');
+    await showsForm(await authorize(cookie));
+  });
+
   it('keeps one stored entry per live browser session', async () => {
     const entries = () => {
       let count = 0;

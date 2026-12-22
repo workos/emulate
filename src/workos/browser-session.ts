@@ -55,9 +55,17 @@ export function startBrowserSession(
 }
 
 /** Link the browser that signed in to the session its code's exchange started. */
-export function linkBrowserSession(store: Store, token: string, userId: string, sessionId: string): void {
+export function linkBrowserSession(
+  store: Store,
+  ws: WorkOSStore,
+  input: { token: string; userId: string; sessionId: string },
+): void {
+  const { token, userId, sessionId } = input;
   const current = store.getData<BrowserSession>(key(token));
   if (!current || current.user_id !== userId) return;
+  // A code minted while the browser was signed in can be exchanged after that session ended.
+  // The browser stays signed out: only its first sign-in, or a session still live, is linked.
+  if (current.session_id && !liveSession(ws, current.session_id)) return;
   store.setData(key(token), { ...current, session_id: sessionId } satisfies BrowserSession);
 }
 

@@ -1986,7 +1986,9 @@ export function authRoutes(ctx: RouteContext): void {
         authMethod: sessionAuthMethod ?? authMethod,
         verifyEmail: authMethod === 'MagicAuth' && !user.email_verified,
       });
-      if (browserSessionToken) linkBrowserSession(store, browserSessionToken, user.id, session.id);
+      if (browserSessionToken) {
+        linkBrowserSession(store, ws, { token: browserSessionToken, userId: user.id, sessionId: session.id });
+      }
     } else {
       const existing = refreshSessionId ? ws.sessions.get(refreshSessionId) : undefined;
       if (!existing) throw new OauthApiError(400, 'invalid_grant', 'Invalid refresh token.');
