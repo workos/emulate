@@ -276,6 +276,8 @@ export interface WorkOSAuthorizationCode extends Entity {
    * the password alone earned the code, and always null from the auto-redirect.
    */
   step_up_method: string | null;
+  /** The hosted sign-in's browser session that minted this code; its exchange links the new session to it. */
+  browser_session?: string | null;
 }
 
 export interface WorkOSIdentity extends Entity {

@@ -1,3 +1,4 @@
+import type { Context } from 'hono';
 import { createHash } from 'node:crypto';
 import {
   type RouteContext,
@@ -59,6 +60,14 @@ import type {
 import { DEFAULT_ACCESS_TOKEN_TTL_SECONDS, STORE_KEYS, STORE_KEY_PREFIXES } from '../constants.js';
 import { REQUEST_RESET_PATH, signInNotice } from './password-reset.js';
 import { publicPath } from '../../public-url.js';
+import {
+  browserSessionAuthMethod,
+  browserSessionUser,
+  linkBrowserSession,
+  readBrowserSessionCookie,
+  startBrowserSession,
+  writeBrowserSessionCookie,
+} from '../browser-session.js';
 import {
   consumeConnectAuthorizeRequest,
   getConnectAuthorizeRequest,
@@ -416,6 +425,11 @@ interface AuthorizeParams {
    * page of its own; the token carries the validated request through every page that follows.
    */
   connectRequest: string | null;
+  /**
+   * The browser session this request resumed: the browser is still signed in, so the sign-in
+   * form and the checks it leads to are skipped, as hosted AuthKit skips them.
+   */
+  resumedSession?: string | null;
 }
 
 export function authRoutes(ctx: RouteContext): void {
@@ -571,7 +585,7 @@ export function authRoutes(ctx: RouteContext): void {
       return loginToken;
     };
 
-    if (interactive && store.getData<boolean>(STORE_KEYS.interactivePassword)) {
+    if (interactive && !params.resumedSession && store.getData<boolean>(STORE_KEYS.interactivePassword)) {
       const key = pendingToken ? `${STORE_KEY_PREFIXES.interactiveLogin}${pendingToken}` : null;
       let verified = key ? store.getData<InteractiveLogin>(key) : undefined;
       if (key && verified && isExpired(verified.expires_at)) {
@@ -777,6 +791,8 @@ export function authRoutes(ctx: RouteContext): void {
         // The verified login rides along under its token, so an organization POST that leaves
         // it out cannot skip the checks that got here.
         if (login) hiddenFields.pending_authentication_token = carryLogin();
+        // A resumed sign-in stays resumed: the POST checks this against the browser's cookie.
+        if (params.resumedSession) hiddenFields.resumed_session = params.resumedSession;
 
         return c.html(
           renderOrganizationSelectPage({
@@ -793,6 +809,18 @@ export function authRoutes(ctx: RouteContext): void {
     if (params.connectRequest && !connectRequest) {
       throw new OauthApiError(400, 'invalid_request', 'The authorization request has expired or is invalid.');
     }
+    // Under --remember-browser, a browser that signs in on the hosted page stays signed in, as
+    // hosted AuthKit keeps it: the cookie set with this code lets the next authorize request skip
+    // the form. Not for a /oauth2/authorize sign-in: its code is redeemed at /oauth2/token, which
+    // links no browser session, so a cookie set here would only replace the browser's linked one.
+    const browserSession =
+      interactive && !params.connectRequest && store.getData<boolean>(STORE_KEYS.interactiveRememberBrowser)
+        ? startBrowserSession(store, ws, {
+            userId: user.id,
+            resumed: params.resumedSession ?? null,
+            authMethod: login?.auth_method ?? null,
+          })
+        : null;
     const authCode = ws.authCodes.insert({
       user_id: user.id,
       organization_id: organizationId,
@@ -806,8 +834,10 @@ export function authRoutes(ctx: RouteContext): void {
       connect: connectRequest
         ? { scope: connectRequest.scope, resource: connectRequest.resource, nonce: connectRequest.nonce }
         : undefined,
-      auth_method: login?.auth_method ?? null,
+      auth_method:
+        login?.auth_method ?? (params.resumedSession ? browserSessionAuthMethod(store, params.resumedSession) : null),
       step_up_method: login?.step_up_method ?? null,
+      browser_session: browserSession,
     });
     // One code per verified login: the token is spent once it has minted something. Deleted
     // rather than overwritten, so a long-lived emulator does not keep one entry per login.
@@ -816,7 +846,19 @@ export function authRoutes(ctx: RouteContext): void {
     const redirect = new URL(redirectUri);
     redirect.searchParams.set('code', authCode.code);
     if (state) redirect.searchParams.set('state', state);
+    if (browserSession) writeBrowserSessionCookie(c, browserSession, ctx.baseUrl);
     return c.redirect(redirect.toString());
+  }
+
+  /**
+   * The browser session an organization page's POST resumes: only the token of the browser's own
+   * cookie, still signed in as the user the form names, so a copied field resumes nothing.
+   */
+  function resumedFromForm(c: Context, form: Record<string, unknown>): string | null {
+    const claimed = typeof form.resumed_session === 'string' ? form.resumed_session : null;
+    if (!claimed || claimed !== readBrowserSessionCookie(c)) return null;
+    const signedIn = browserSessionUser(store, ws, claimed);
+    return signedIn && typeof form.email === 'string' && emailsMatch(form.email, signedIn.email) ? claimed : null;
   }
 
   app.get('/user_management/authorize', (c) => {
@@ -874,6 +916,35 @@ export function authRoutes(ctx: RouteContext): void {
 
     const interactive = store.getData<boolean>(STORE_KEYS.interactiveAuth);
     if (interactive) {
+      // A browser still signed in gets its code without the form, as hosted AuthKit does, unless
+      // the request names another user. A request from /oauth2/authorize keeps its consent flow.
+      const resumedSession =
+        connect || !store.getData<boolean>(STORE_KEYS.interactiveRememberBrowser)
+          ? undefined
+          : readBrowserSessionCookie(c);
+      const signedIn = browserSessionUser(store, ws, resumedSession);
+      if (
+        signedIn &&
+        (!loginHint || emailsMatch(loginHint, signedIn.email)) &&
+        (!organizationId || activeOrganizationsFor(ws, signedIn.id).some((o) => o.id === organizationId))
+      ) {
+        return resolveAndRedirect(c, {
+          redirectUri,
+          state,
+          codeChallenge,
+          codeChallengeMethod,
+          loginHint: signedIn.email,
+          clientId,
+          organizationId,
+          provider,
+          password: null,
+          code: null,
+          pendingToken: null,
+          connectRequest: null,
+          resumedSession,
+        });
+      }
+
       const hiddenFields: Record<string, string> = { redirect_uri: redirectUri };
       if (state) hiddenFields.state = state;
       if (codeChallenge) hiddenFields.code_challenge = codeChallenge;
@@ -944,6 +1015,7 @@ export function authRoutes(ctx: RouteContext): void {
       code: typeof form.code === 'string' ? form.code : null,
       pendingToken: (form.pending_authentication_token as string) ?? null,
       connectRequest: connectToken,
+      resumedSession: resumedFromForm(c, form),
     });
   });
 
@@ -1337,6 +1409,9 @@ export function authRoutes(ctx: RouteContext): void {
     // so it creates no new session and emits no authentication.*_succeeded event. Genuine
     // authentications leave this true; refresh_token flips it off and sets refreshSessionId.
     let isFreshLogin = true;
+    // The hosted sign-in's browser session behind an authorization code, linked to the session
+    // this exchange starts so that ending the session also signs the browser out.
+    let browserSessionToken: string | null = null;
     let refreshSessionId: string | null = null;
     // The live token a refresh_token grant is rotating out, retired (not deleted) once its
     // successor is minted so a replay inside the grace period can converge on that successor.
@@ -1439,6 +1514,7 @@ export function authRoutes(ctx: RouteContext): void {
         // Bind the token's client_id to the authorization grant, not the unvalidated
         // redemption-time request parameter.
         grantClientId = authCode.client_id ?? undefined;
+        browserSessionToken = authCode.browser_session ?? null;
         ws.authCodes.delete(authCode.id);
         // The interactive password page records how it verified the user and, when the login had
         // a gate to clear on the way, which one came last. The exchange then reports what the API
@@ -1910,6 +1986,7 @@ export function authRoutes(ctx: RouteContext): void {
         authMethod: sessionAuthMethod ?? authMethod,
         verifyEmail: authMethod === 'MagicAuth' && !user.email_verified,
       });
+      if (browserSessionToken) linkBrowserSession(store, browserSessionToken, user.id, session.id);
     } else {
       const existing = refreshSessionId ? ws.sessions.get(refreshSessionId) : undefined;
       if (!existing) throw new OauthApiError(400, 'invalid_grant', 'Invalid refresh token.');

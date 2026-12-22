@@ -528,6 +528,20 @@ test('multi-organization login', async ({ page }) => {
 });
 ```
 
+### Staying signed in
+
+Hosted AuthKit remembers the browser that signed in. Pass `--remember-browser` (CLI, implies `--interactive`), set `WORKOS_EMULATE_REMEMBER_BROWSER=1`, or pass `interactiveAuth: { rememberBrowser: true }` (programmatic) to do the same. It is off by default, because existing suites expect the login page on every request. The emulator then remembers the browser with an `HttpOnly` cookie on its own host, `wos_emulate_authkit_session`, set on the redirect that carries the code. The exchange of that code links the cookie to the session it starts.
+
+| Next `GET /user_management/authorize` from that browser                         | Result                                                       |
+| ------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| The linked session is active and not expired                                    | Redirects with a new code at once; no form, no password step |
+| The code was never exchanged, or the session was revoked, logged out or expired | Serves the login page                                        |
+| `login_hint` names another user                                                 | Serves the login page                                        |
+| The request comes from `/oauth2/authorize` (`connect_request`)                  | Serves the login page                                        |
+| `organization_id` names an organization the remembered user is not in           | Serves the login page                                        |
+
+`GET /user_management/sessions/logout` also clears the cookie. The organization page still applies to a resumed sign-in, without a password step after it. A resumed sign-in reports the method of the sign-in it resumed. A sign-in through `/oauth2/authorize` sets no cookie. Each Playwright browser context has its own cookies, so tests do not share a sign-in.
+
 ### Requiring a password
 
 The login page asks for an email and nothing else, so a suite signs in as anyone with one form fill. Pass `--interactive-password` (CLI) or `interactiveAuth: { password: true }` (programmatic) to add the step hosted AuthKit puts next: the password, asked after the email and before any organization question.
