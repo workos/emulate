@@ -86,6 +86,12 @@ describe('Directory Sync routes', () => {
     expect(list.data).toHaveLength(1);
   });
 
+  it('filters directories by domain', async () => {
+    seedDirectory();
+    expect((await json(await req('/directories?domain=acme.com'))).data).toHaveLength(1);
+    expect((await json(await req('/directories?domain=other.com'))).data).toHaveLength(0);
+  });
+
   it('gets a directory by id', async () => {
     const { dir } = seedDirectory();
     const res = await req(`/directories/${dir.id}`);

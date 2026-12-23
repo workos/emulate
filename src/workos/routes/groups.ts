@@ -115,9 +115,14 @@ export function groupRoutes(ctx: RouteContext): void {
 
     const url = new URL(c.req.url);
     const params = parseListParams(url);
+    const search = url.searchParams.get('search') ?? undefined;
     const result = ws.groups.list({
       ...params,
-      filter: (g) => g.organization_id === organizationId,
+      filter: (g) => {
+        if (g.organization_id !== organizationId) return false;
+        if (search && g.id !== search && !g.name.toLowerCase().includes(search.toLowerCase())) return false;
+        return true;
+      },
     });
 
     return c.json(formatListResponse(result, formatGroup));

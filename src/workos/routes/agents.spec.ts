@@ -925,6 +925,9 @@ describe('Agent Auth routes', () => {
       const byInstance = await json(await req(`/agents/sessions?agent_instance_id=${a.agent_instance_id}`));
       expect(byInstance.data).toHaveLength(2);
       expect(Object.keys(byInstance.data[0]).sort()).toEqual(SESSION_KEYS);
+      const byOrg = await json(await req(`/agents/sessions?organization_id=${org.id}`));
+      expect(byOrg.data).toHaveLength(3);
+      expect((await json(await req('/agents/sessions?organization_id=org_other'))).data).toHaveLength(0);
       const statuses = Object.fromEntries(byInstance.data.map((s: { id: string; status: string }) => [s.id, s.status]));
       expect(statuses[a.agent_instance_session_id]).toBe('active');
       expect(statuses[b.agent_instance_session_id]).toBe('expired');

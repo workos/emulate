@@ -20,12 +20,14 @@ export function directoryRoutes(ctx: RouteContext): void {
     const url = new URL(c.req.url);
     const params = parseListParams(url);
     const orgFilter = url.searchParams.get('organization_id') ?? undefined;
+    const domainFilter = url.searchParams.get('domain') ?? undefined;
     const search = url.searchParams.get('search') ?? undefined;
 
     const result = ws.directories.list({
       ...params,
       filter: (d) => {
         if (orgFilter && d.organization_id !== orgFilter) return false;
+        if (domainFilter && d.domain !== domainFilter) return false;
         if (search && !d.name.toLowerCase().includes(search.toLowerCase())) return false;
         return true;
       },

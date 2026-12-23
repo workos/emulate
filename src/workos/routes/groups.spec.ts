@@ -71,6 +71,18 @@ describe('Group routes', () => {
     expect(g.updated_at).toBeTruthy();
   });
 
+  it('filters groups by search against the name, ignoring case, or the group ID', async () => {
+    const org = await createOrg('Search Org');
+    const engineering = await createGroup(org.id, 'Engineering');
+    await createGroup(org.id, 'Sales');
+    const names = async (search: string) =>
+      (await json(await req(`/organizations/${org.id}/groups?search=${search}`))).data.map((g: any) => g.name);
+
+    expect(await names('engine')).toEqual(['Engineering']);
+    expect(await names(engineering.id)).toEqual(['Engineering']);
+    expect(await names('nothing')).toEqual([]);
+  });
+
   it('defaults description to null and emits group.created', async () => {
     const org = await createOrg('Desc Org');
     const g = await createGroup(org.id, 'Sales');

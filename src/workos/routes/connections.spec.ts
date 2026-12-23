@@ -356,6 +356,18 @@ describe('Connection routes', () => {
     expect(next.data[0].id).not.toBe(first.data[0].id);
   });
 
+  it('filters by search against the connection name, ignoring case', async () => {
+    for (const name of ['Foo Corp', 'Bar Inc']) {
+      const org = await createOrg(name);
+      await create({ name: `${name} SSO`, organization_id: org.id, saml_options: SAML_OPTIONS });
+    }
+    const names = async (query: string) =>
+      (await json(await req(`/connections?${query}`))).data.map((c: any) => c.name);
+
+    expect(await names('search=foo%20corp')).toEqual(['Foo Corp SSO']);
+    expect(await names('search=nothing')).toEqual([]);
+  });
+
   it('gets a connection by id', async () => {
     const org = await createOrg('Conn Org');
     const created = await json(await create({ name: 'Get Me', organization_id: org.id, saml_options: SAML_OPTIONS }));
