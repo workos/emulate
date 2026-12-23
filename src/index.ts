@@ -146,9 +146,9 @@ export interface InteractiveAuthOptions {
   hideAccounts?: boolean;
   /**
    * Keep a browser signed in after an AuthKit login, as hosted AuthKit does: its next request to
-   * `/user_management/authorize` returns a code without the login page, until the session that
-   * login started is logged out, revoked or expired. Off by default, because existing browser
-   * suites expect the login page on every request.
+   * `/user_management/authorize` returns a code without the login page, until a session from that
+   * browser is logged out, revoked or expired. Off by default, because existing browser suites
+   * expect the login page on every request.
    */
   rememberBrowser?: boolean;
 }

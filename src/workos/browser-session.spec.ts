@@ -131,6 +131,30 @@ describe('Hosted sign-in browser session', () => {
     expect(await res.text()).toContain('name="email"');
   };
 
+  const revoke = (sessionId: string) =>
+    fetch(`${emulator.url}/user_management/sessions/revoke`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${emulator.apiKey}` },
+      body: JSON.stringify({ session_id: sessionId }),
+    });
+
+  const logout = (sessionId: string) =>
+    fetch(
+      `${emulator.url}/user_management/sessions/logout?${new URLSearchParams({ session_id: sessionId, return_to: CALLBACK })}`,
+      { redirect: 'manual' },
+    );
+
+  /** Signs in, then resumes: one browser with the two sessions that the two exchanges started. */
+  const signInAndResume = async () => {
+    const { location, cookie } = await signIn(ADA);
+    const first = await exchange(location);
+    const resumed = await authorize(cookie);
+    expect(resumed.status).toBe(302);
+    const second = await exchange(resumed.headers.get('location') ?? '');
+    expect(second.sessionId).not.toBe(first.sessionId);
+    return { cookie, first, second };
+  };
+
   it('sets an HttpOnly cookie on the redirect that carries the code', async () => {
     const { location, setCookie } = await signIn(ADA);
     expect(new URL(location).searchParams.get('code')).toBeTruthy();
@@ -213,6 +237,22 @@ describe('Hosted sign-in browser session', () => {
     expect((await authorize(cookie, { login_hint: ADA })).status).toBe(302);
   });
 
+  it('shows the form when prompt asks for a new login', async () => {
+    const { location, cookie } = await signIn(ADA);
+    await exchange(location);
+    await showsForm(await authorize(cookie, { prompt: 'login' }));
+    // `prompt` is a list with spaces between its values: `login` counts at any position.
+    await showsForm(await authorize(cookie, { prompt: 'consent login' }));
+    expect((await authorize(cookie, { prompt: 'consent' })).status).toBe(302);
+  });
+
+  it('skips the form for either screen_hint, as the hosted sign-in and sign-up pages do', async () => {
+    const { location, cookie } = await signIn(ADA);
+    await exchange(location);
+    expect((await authorize(cookie, { screen_hint: 'sign-up' })).status).toBe(302);
+    expect((await authorize(cookie, { screen_hint: 'sign-in' })).status).toBe(302);
+  });
+
   it('signs the browser out at logout, which also clears the cookie', async () => {
     const { location, cookie } = await signIn(ADA);
     const { sessionId } = await exchange(location);
@@ -259,6 +299,29 @@ describe('Hosted sign-in browser session', () => {
     await exchange(resumed.headers.get('location') ?? '');
     await showsForm(await authorize(cookie));
   });
+
+  // Hosted AuthKit revokes the browser's own session together with any session that came from it,
+  // so the session of the first sign-in ends a resumed browser as much as the newest one does.
+  for (const which of ['first', 'second'] as const) {
+    it(`signs a resumed browser out when its ${which} session is revoked through the API`, async () => {
+      const { cookie, ...sessions } = await signInAndResume();
+      expect((await authorize(cookie)).status).toBe(302);
+
+      expect((await revoke(sessions[which].sessionId)).status).toBe(200);
+      await showsForm(await authorize(cookie));
+    });
+
+    it(`signs a resumed browser out at a logout with its ${which} session`, async () => {
+      const { cookie, ...sessions } = await signInAndResume();
+
+      const res = await logout(sessions[which].sessionId);
+      expect(res.status).toBe(302);
+      expect(res.headers.get('set-cookie')).toMatch(new RegExp(`^${BROWSER_SESSION_COOKIE}=;.*Max-Age=0`));
+
+      // A client that keeps the cookie is signed out too: the stored sign-in ended with the session.
+      await showsForm(await authorize(cookie));
+    });
+  }
 
   it('keeps one stored entry per live browser session', async () => {
     const entries = () => {
@@ -317,4 +380,44 @@ describe('Hosted sign-in browser session when off', () => {
       await emulator.close();
     }
   });
+
+  // The logout response is the same as before the flag: there is no cookie to clear.
+  for (const [mode, interactiveAuth] of [
+    ['by default', undefined],
+    ['in interactive mode without rememberBrowser', true],
+  ] as const) {
+    it(`sets no cookie at logout ${mode}`, async () => {
+      const emulator = await createEmulator({
+        port: 0,
+        interactiveAuth,
+        seed: { users: [{ email: ADA, password: PASSWORD, email_verified: true }] },
+      });
+      try {
+        const signedIn = await fetch(`${emulator.url}/user_management/authenticate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            grant_type: 'password',
+            email: ADA,
+            password: PASSWORD,
+            client_id: 'client_test',
+            client_secret: emulator.apiKey,
+          }),
+        });
+        expect(signedIn.status).toBe(200);
+        const { access_token: accessToken } = (await signedIn.json()) as { access_token: string };
+        const { sid } = JSON.parse(Buffer.from(accessToken.split('.')[1], 'base64url').toString());
+
+        const res = await fetch(
+          `${emulator.url}/user_management/sessions/logout?${new URLSearchParams({ session_id: sid, return_to: CALLBACK })}`,
+          { redirect: 'manual' },
+        );
+        expect(res.status).toBe(302);
+        expect(res.headers.get('set-cookie')).toBeNull();
+        expect(getWorkOSStore(emulator.store).sessions.get(sid)?.status).not.toBe('active');
+      } finally {
+        await emulator.close();
+      }
+    });
+  }
 });

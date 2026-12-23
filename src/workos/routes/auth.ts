@@ -923,8 +923,13 @@ export function authRoutes(ctx: RouteContext): void {
           ? undefined
           : readBrowserSessionCookie(c);
       const signedIn = browserSessionUser(store, ws, resumedSession);
+      // `prompt` is a list with spaces between its values. A `login` value asks the user to sign
+      // in again, so hosted AuthKit shows its form. No other value, and no `screen_hint`, stops a
+      // resume there: the hosted sign-up page returns the code from a signed-in browser too.
+      const promptsLogin = (url.searchParams.get('prompt') ?? '').split(/\s+/).includes('login');
       if (
         signedIn &&
+        !promptsLogin &&
         (!loginHint || emailsMatch(loginHint, signedIn.email)) &&
         (!organizationId || activeOrganizationsFor(ws, signedIn.id).some((o) => o.id === organizationId))
       ) {
