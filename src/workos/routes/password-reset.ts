@@ -58,6 +58,9 @@ const SIGN_IN_FIELDS = [
   'provider',
   'organization_id',
   'connect_request',
+  // Kept so the way back still asks for the form: without a `prompt=login`, a browser that
+  // --remember-browser keeps signed in gets a code at once.
+  'prompt',
 ] as const;
 
 /**

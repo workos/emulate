@@ -107,7 +107,8 @@ export interface EmulatorOptions {
    * Serve login pages from the authorize endpoints instead of redirecting straight back with a
    * code, for browser-driven tests. `true` serves the email-only page; `{ password: true }` also
    * asks for a password after the email, as hosted AuthKit does, and `{ hideAccounts: true }`
-   * leaves the account list off the email page. See `InteractiveAuthOptions`.
+   * leaves the account list off the email page, and `{ rememberBrowser: true }` keeps a browser signed
+   * in after a login. See `InteractiveAuthOptions`.
    */
   interactiveAuth?: boolean | InteractiveAuthOptions;
   /**
@@ -143,6 +144,13 @@ export interface InteractiveAuthOptions {
    * visitor. Off by default.
    */
   hideAccounts?: boolean;
+  /**
+   * Keep a browser signed in after an AuthKit login, as hosted AuthKit does: its next request to
+   * `/user_management/authorize` returns a code without the login page, until a session from that
+   * browser is logged out, revoked or expired. Off by default, because existing browser suites
+   * expect the login page on every request.
+   */
+  rememberBrowser?: boolean;
 }
 
 export interface WebhookDeadLetter {
@@ -223,6 +231,9 @@ export async function createEmulator(options: EmulatorOptions = {}): Promise<Emu
       }
       if (typeof options.interactiveAuth === 'object' && options.interactiveAuth.hideAccounts) {
         store.setData(STORE_KEYS.interactiveHideAccounts, true);
+      }
+      if (typeof options.interactiveAuth === 'object' && options.interactiveAuth.rememberBrowser) {
+        store.setData(STORE_KEYS.interactiveRememberBrowser, true);
       }
     }
     if (allowedRedirectHosts.length > 0) store.setData(STORE_KEYS.allowedRedirectHosts, allowedRedirectHosts);

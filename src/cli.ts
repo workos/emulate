@@ -27,6 +27,7 @@ interface CliArgs {
   interactive: boolean;
   interactivePassword: boolean;
   hideAccounts: boolean;
+  rememberBrowser: boolean;
   validateConfig: boolean;
 }
 
@@ -84,6 +85,9 @@ Options:
                       does; a user without one cannot sign in there (implies --interactive)
   --hide-accounts     Leave the account list off the AuthKit login page, so it shows only the
                       email field, as hosted AuthKit does (implies --interactive)
+  --remember-browser  Keep a browser signed in after an AuthKit login, so its next authorize
+                      request skips the form until the session ends, as hosted AuthKit does
+                      (implies --interactive)
   --validate-config   Validate seed config file without starting server
   --json              Print startup details as JSON
   --version, -v       Print the installed version
@@ -100,6 +104,7 @@ Environment:
   WORKOS_EMULATE_WEBHOOK_MAX_RETRY_DELAY_MS=<ms>
                                          Same as --webhook-max-retry-delay-ms
   WORKOS_EMULATE_HIDE_ACCOUNTS=1         Same as --hide-accounts
+  WORKOS_EMULATE_REMEMBER_BROWSER=1      Same as --remember-browser
   NO_UPDATE_NOTIFIER=1                   Disable update checks
   WORKOS_EMULATE_DISABLE_UPDATE_CHECK=1  Disable update checks
 `);
@@ -114,6 +119,7 @@ function parseArgs(argv: string[]): CliArgs {
     interactive: false,
     interactivePassword: false,
     hideAccounts: false,
+    rememberBrowser: false,
     validateConfig: false,
   };
 
@@ -151,6 +157,12 @@ function parseArgs(argv: string[]): CliArgs {
     if (arg === '--hide-accounts') {
       parsed.interactive = true;
       parsed.hideAccounts = true;
+      continue;
+    }
+
+    if (arg === '--remember-browser') {
+      parsed.interactive = true;
+      parsed.rememberBrowser = true;
       continue;
     }
 
@@ -396,6 +408,8 @@ async function main(): Promise<void> {
       ? parseWebhookMaxRetryDelayMs(webhookMaxRetryDelayEnv, 'WORKOS_EMULATE_WEBHOOK_MAX_RETRY_DELAY_MS')
       : undefined);
   const hideAccounts = argv.hideAccounts || isEnabledEnvironmentValue(process.env.WORKOS_EMULATE_HIDE_ACCOUNTS);
+  const rememberBrowser =
+    argv.rememberBrowser || isEnabledEnvironmentValue(process.env.WORKOS_EMULATE_REMEMBER_BROWSER);
 
   const emulator = await createEmulator({
     port: argv.port,
@@ -410,7 +424,10 @@ async function main(): Promise<void> {
       webhookMaxRetries !== undefined || webhookMaxRetryDelayMs !== undefined
         ? { maxRetries: webhookMaxRetries, maxDelayMs: webhookMaxRetryDelayMs }
         : undefined,
-    interactiveAuth: argv.interactive || hideAccounts ? { password: argv.interactivePassword, hideAccounts } : false,
+    interactiveAuth:
+      argv.interactive || hideAccounts || rememberBrowser
+        ? { password: argv.interactivePassword, hideAccounts, rememberBrowser }
+        : false,
   });
 
   if (argv.json) {

@@ -1,6 +1,8 @@
 import { type RouteContext, notFound, parseJsonBody, WorkOSApiError } from '../../core/index.js';
 import { getWorkOSStore } from '../store.js';
 import { formatSession, assertAllowedRedirectUri, revokeSession } from '../helpers.js';
+import { clearBrowserSessionCookie } from '../browser-session.js';
+import { STORE_KEYS } from '../constants.js';
 
 export function sessionRoutes(ctx: RouteContext): void {
   const { app, store, jwt } = ctx;
@@ -44,6 +46,9 @@ export function sessionRoutes(ctx: RouteContext): void {
 
     const session = ws.sessions.get(sessionId);
     if (session) revokeSession(ws, session.id);
+    // The browser that follows this link is signed out of the hosted sign-in too. Hosted AuthKit
+    // clears its cookies only when it remembers browsers, so the default response sets no cookie.
+    if (store.getData<boolean>(STORE_KEYS.interactiveRememberBrowser)) clearBrowserSessionCookie(c);
 
     if (returnTo) {
       assertAllowedRedirectUri(returnTo, store);

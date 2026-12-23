@@ -15,6 +15,8 @@ export const STORE_KEYS = {
   interactivePassword: 'interactivePassword',
   /** Set alongside interactiveAuth when the AuthKit login page should not list the stored accounts. */
   interactiveHideAccounts: 'interactiveHideAccounts',
+  /** Set alongside interactiveAuth when a browser that signed in on the AuthKit login page stays signed in. */
+  interactiveRememberBrowser: 'interactiveRememberBrowser',
   allowedRedirectHosts: 'allowedRedirectHosts',
 } as const;
 
@@ -27,6 +29,8 @@ export const STORE_KEY_PREFIXES = {
   passwordResetSignIn: 'password_reset_sign_in:',
   /** A validated `/oauth2/authorize` request, waiting on the hosted sign-in it redirected to. */
   connectAuthorize: 'connect_authorize:',
+  /** A browser that signed in on the hosted sign-in page, by the token in its cookie. */
+  browserSession: 'authkit_browser_session:',
   ssoToken: 'sso_token:',
   ssoLogout: 'sso_logout:',
   auditSchema: 'audit_schema_',
