@@ -540,7 +540,9 @@ Hosted AuthKit remembers the browser that signed in. Pass `--remember-browser` (
 | The request comes from `/oauth2/authorize` (`connect_request`)                       | Serves the login page                                        |
 | `organization_id` names an organization the remembered user is not in                | Serves the login page                                        |
 
-The exchange of a resumed code starts a new session and links it to the cookie too. The browser stays signed in only while each linked session is active, so a logout or a revoke of an earlier session also signs it out. Hosted AuthKit revokes the browser's sign-in together with a session that came from it. A `login_hint`, a `screen_hint` and the other `prompt` values do not stop a resume. The code is for the remembered user, also when `login_hint` names another user. With the flag on, `GET /user_management/sessions/logout` also clears the cookie.
+The exchange of a resumed code starts a new session and links it to the cookie too. The browser stays signed in only while each linked session is active, so a logout or a revoke of an earlier session also signs it out. Hosted AuthKit revokes the browser's sign-in together with a session that came from it. With the flag on, `GET /user_management/sessions/logout` also clears the cookie.
+
+A `login_hint`, a `screen_hint` and the other `prompt` values do not stop a resume. The code is for the remembered user, also when `login_hint` names another user. Each page of a `prompt=login` sign-in carries the `prompt`, so a link back to the email page also serves the login page.
 
 The organization page still applies to a resumed sign-in, without a password step after it. A resumed sign-in reports the method of the sign-in it resumed. A sign-in through `/oauth2/authorize` sets no cookie.
 

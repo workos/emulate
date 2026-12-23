@@ -430,6 +430,12 @@ interface AuthorizeParams {
    * form and the checks it leads to are skipped, as hosted AuthKit skips them.
    */
   resumedSession?: string | null;
+  /**
+   * The `prompt` of the request. Each page carries it, as hosted AuthKit keeps it for the whole
+   * flow: a link back to the email page then keeps a `login` value, and a signed-in browser does
+   * not skip the form through that link.
+   */
+  prompt?: string | null;
 }
 
 export function authRoutes(ctx: RouteContext): void {
@@ -450,6 +456,7 @@ export function authRoutes(ctx: RouteContext): void {
     if (params.clientId) fields.client_id = params.clientId;
     if (params.provider) fields.provider = params.provider;
     if (params.connectRequest) fields.connect_request = params.connectRequest;
+    if (params.prompt) fields.prompt = params.prompt;
     return fields;
   }
 
@@ -928,7 +935,8 @@ export function authRoutes(ctx: RouteContext): void {
       // `prompt` is a list with spaces between its values. A `login` value asks the user to sign
       // in again, so hosted AuthKit shows its form. No other value, and no `screen_hint`, stops a
       // resume there: the hosted sign-up page returns the code from a signed-in browser too.
-      const promptsLogin = (url.searchParams.get('prompt') ?? '').split(/\s+/).includes('login');
+      const prompt = url.searchParams.get('prompt');
+      const promptsLogin = (prompt ?? '').split(/\s+/).includes('login');
       if (
         signedIn &&
         !promptsLogin &&
@@ -948,6 +956,7 @@ export function authRoutes(ctx: RouteContext): void {
           pendingToken: null,
           connectRequest: null,
           resumedSession,
+          prompt,
         });
       }
 
@@ -961,6 +970,8 @@ export function authRoutes(ctx: RouteContext): void {
       // the selection page after the POST, rather than losing the GET's pre-selection here.
       if (organizationId) hiddenFields.organization_id = organizationId;
       if (connectToken) hiddenFields.connect_request = connectToken;
+      // Carried through each page that follows, so a link back here still asks for the form.
+      if (prompt) hiddenFields.prompt = prompt;
 
       return c.html(
         renderLoginPage({
@@ -1022,6 +1033,7 @@ export function authRoutes(ctx: RouteContext): void {
       pendingToken: (form.pending_authentication_token as string) ?? null,
       connectRequest: connectToken,
       resumedSession: resumedFromForm(c, form),
+      prompt: typeof form.prompt === 'string' && form.prompt ? form.prompt : null,
     });
   });
 

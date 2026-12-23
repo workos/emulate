@@ -250,6 +250,48 @@ describe('Hosted sign-in browser session', () => {
     expect((await authorize(cookie, { prompt: 'consent' })).status).toBe(302);
   });
 
+  it('keeps prompt=login through each page, so a link back to the email page shows the form', async () => {
+    const { location, cookie } = await signIn(ADA);
+    await exchange(location);
+    const get = (href: string) =>
+      fetch(new URL(href, emulator.url), { redirect: 'manual', headers: { Cookie: cookie } });
+    const switchLinks = (html: string) =>
+      [...html.matchAll(/class="switch" href="([^"]+)"/g)].map((match) => match[1].replaceAll('&amp;', '&'));
+
+    const form = await authorize(cookie, { prompt: 'login' });
+    expect(form.status).toBe(200);
+    expect(await form.text()).toContain('name="prompt" value="login"');
+
+    // The password page that the email form leads to.
+    const passwordPage = await fetch(`${emulator.url}/user_management/authorize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: cookie },
+      body: new URLSearchParams({
+        redirect_uri: CALLBACK,
+        state: 's1',
+        client_id: 'client_test',
+        email: GRACE,
+        prompt: 'login',
+      }),
+      redirect: 'manual',
+    });
+    expect(passwordPage.status).toBe(200);
+    const passwordHtml = await passwordPage.text();
+    expect(passwordHtml).toContain('name="prompt" value="login"');
+    const [resetHref, backHref] = switchLinks(passwordHtml);
+
+    // "Use a different account": without the carried prompt, the signed-in browser gets a code here.
+    expect(new URL(backHref, emulator.url).searchParams.get('prompt')).toBe('login');
+    await showsForm(await get(backHref));
+
+    // "Reset password", then "Back to sign in" from the page it leads to.
+    const resetPage = await get(resetHref);
+    expect(resetPage.status).toBe(200);
+    const [backToSignIn] = switchLinks(await resetPage.text());
+    expect(new URL(backToSignIn, emulator.url).searchParams.get('prompt')).toBe('login');
+    await showsForm(await get(backToSignIn));
+  });
+
   it('skips the form for either screen_hint, as the hosted sign-in and sign-up pages do', async () => {
     const { location, cookie } = await signIn(ADA);
     await exchange(location);
