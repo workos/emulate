@@ -75,12 +75,20 @@ describe('Group routes', () => {
     const org = await createOrg('Search Org');
     const engineering = await createGroup(org.id, 'Engineering');
     await createGroup(org.id, 'Sales');
+    const foreign = await createGroup((await createOrg('Other Org')).id, 'Platform');
     const names = async (search: string) =>
-      (await json(await req(`/organizations/${org.id}/groups?search=${search}`))).data.map((g: any) => g.name);
+      (await json(await req(`/organizations/${org.id}/groups?search=${search}`))).data.map((g: any) => g.name).sort();
 
-    expect(await names('engine')).toEqual(['Engineering']);
+    // Production's GroupsService trims the term and checks the ID only for a full ULID.
+    expect(await names('GINEE')).toEqual(['Engineering']);
+    expect(await names('%20engine%20')).toEqual(['Engineering']);
     expect(await names(engineering.id)).toEqual(['Engineering']);
+    expect(await names(engineering.id.slice('group_'.length))).toEqual(['Engineering']);
+    expect(await names(engineering.id.toLowerCase())).toEqual(['Engineering']);
+    expect(await names(engineering.id.slice(0, 14))).toEqual([]);
+    expect(await names(foreign.id)).toEqual([]);
     expect(await names('nothing')).toEqual([]);
+    expect(await names('%20%20')).toEqual(['Engineering', 'Sales']);
   });
 
   it('defaults description to null and emits group.created', async () => {
