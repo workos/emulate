@@ -86,10 +86,37 @@ describe('Directory Sync routes', () => {
     expect(list.data).toHaveLength(1);
   });
 
-  it('filters directories by domain', async () => {
-    seedDirectory();
-    expect((await json(await req('/directories?domain=acme.com'))).data).toHaveLength(1);
-    expect((await json(await req('/directories?domain=other.com'))).data).toHaveLength(0);
+  it('filters directories by the organization that holds the domain', async () => {
+    const createOrg = async (name: string, domain: string, state: 'verified' | 'pending') =>
+      json(
+        await req('/organizations', {
+          method: 'POST',
+          body: JSON.stringify({ name, domain_data: [{ domain, state }] }),
+        }),
+      );
+    const directory = (organizationId: string, name: string, domain: string) =>
+      getWorkOSStore(store).directories.insert({
+        object: 'directory',
+        name,
+        organization_id: organizationId,
+        domain,
+        type: 'okta scim v2.0',
+        state: 'linked',
+        external_key: name,
+      });
+    const acme = await createOrg('Acme', 'acme.com', 'verified');
+    const globex = await createOrg('Globex', 'globex.com', 'pending');
+    directory(acme.id, 'Acme Directory', 'acme.com');
+    directory(globex.id, 'Globex Directory', 'directory-only.example');
+    const names = async (query: string) =>
+      (await json(await req(`/directories?${query}`))).data.map((d: { name: string }) => d.name).sort();
+
+    // Production's directories.controller.ts uses the domain only to find an organization ID.
+    expect(await names('domain=acme.com')).toEqual(['Acme Directory']);
+    expect(await names('domain=%20GLOBEX.COM%20')).toEqual(['Globex Directory']);
+    expect(await names(`domain=acme.com&organization_id=${globex.id}`)).toEqual(['Globex Directory']);
+    expect(await names('domain=unknown.example')).toEqual(['Acme Directory', 'Globex Directory']);
+    expect(await names('domain=directory-only.example')).toEqual(['Acme Directory', 'Globex Directory']);
   });
 
   it('gets a directory by id', async () => {

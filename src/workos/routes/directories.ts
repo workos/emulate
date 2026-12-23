@@ -1,5 +1,6 @@
 import { type RouteContext, notFound, parseListParams } from '../../core/index.js';
 import { getWorkOSStore } from '../store.js';
+import { normalizeDomain } from '../domain-helpers.js';
 import { membershipRoleFields, membershipRoleSlugs } from '../membership-roles.js';
 import {
   formatDirectory,
@@ -19,15 +20,21 @@ export function directoryRoutes(ctx: RouteContext): void {
   app.get('/directories', (c) => {
     const url = new URL(c.req.url);
     const params = parseListParams(url);
-    const orgFilter = url.searchParams.get('organization_id') ?? undefined;
     const domainFilter = url.searchParams.get('domain') ?? undefined;
     const search = url.searchParams.get('search') ?? undefined;
+    let orgFilter = url.searchParams.get('organization_id') ?? undefined;
+
+    // Production keeps no domain on a directory. Its directories.controller.ts calls
+    // findByEnvironmentAndDomain to list the directories of the organization that holds the domain.
+    // organization_id takes priority, and an unknown domain applies no filter.
+    if (domainFilter && !orgFilter) {
+      orgFilter = ws.organizationDomains.findOneBy('domain', normalizeDomain(domainFilter))?.organization_id;
+    }
 
     const result = ws.directories.list({
       ...params,
       filter: (d) => {
         if (orgFilter && d.organization_id !== orgFilter) return false;
-        if (domainFilter && d.domain !== domainFilter) return false;
         if (search && !d.name.toLowerCase().includes(search.toLowerCase())) return false;
         return true;
       },
