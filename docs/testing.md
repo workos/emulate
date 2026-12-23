@@ -537,11 +537,10 @@ Hosted AuthKit remembers the browser that signed in. Pass `--remember-browser` (
 | Each linked session is active and not expired                                        | Redirects with a new code at once; no form, no password step |
 | The code was never exchanged, or a linked session was revoked, logged out or expired | Serves the login page                                        |
 | `prompt` includes `login`                                                            | Serves the login page                                        |
-| `login_hint` names another user                                                      | Serves the login page                                        |
 | The request comes from `/oauth2/authorize` (`connect_request`)                       | Serves the login page                                        |
 | `organization_id` names an organization the remembered user is not in                | Serves the login page                                        |
 
-The exchange of a resumed code starts a new session and links it to the cookie too. The browser stays signed in only while each linked session is active, so a logout or a revoke of an earlier session also signs it out. Hosted AuthKit revokes the browser's sign-in together with a session that came from it. A `screen_hint` does not stop a resume, and no other `prompt` value does. With the flag on, `GET /user_management/sessions/logout` also clears the cookie.
+The exchange of a resumed code starts a new session and links it to the cookie too. The browser stays signed in only while each linked session is active, so a logout or a revoke of an earlier session also signs it out. Hosted AuthKit revokes the browser's sign-in together with a session that came from it. A `login_hint`, a `screen_hint` and the other `prompt` values do not stop a resume. The code is for the remembered user, also when `login_hint` names another user. With the flag on, `GET /user_management/sessions/logout` also clears the cookie.
 
 The organization page still applies to a resumed sign-in, without a password step after it. A resumed sign-in reports the method of the sign-in it resumed. A sign-in through `/oauth2/authorize` sets no cookie.
 

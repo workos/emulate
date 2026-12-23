@@ -230,11 +230,15 @@ describe('Hosted sign-in browser session', () => {
     expect(await exchange(picked.headers.get('location') ?? '')).toMatchObject({ email: GRACE });
   });
 
-  it('shows the form when the request names another user', async () => {
+  it('skips the form for a login_hint of another user, and signs in the remembered user', async () => {
     const { location, cookie } = await signIn(ADA);
     await exchange(location);
-    await showsForm(await authorize(cookie, { login_hint: GRACE }));
     expect((await authorize(cookie, { login_hint: ADA })).status).toBe(302);
+
+    // Hosted AuthKit does not read the hint before it resumes: the code is for the signed-in user.
+    const hinted = await authorize(cookie, { login_hint: GRACE });
+    expect(hinted.status).toBe(302);
+    expect(await exchange(hinted.headers.get('location') ?? '')).toMatchObject({ email: ADA });
   });
 
   it('shows the form when prompt asks for a new login', async () => {

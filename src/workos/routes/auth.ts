@@ -916,8 +916,10 @@ export function authRoutes(ctx: RouteContext): void {
 
     const interactive = store.getData<boolean>(STORE_KEYS.interactiveAuth);
     if (interactive) {
-      // A browser still signed in gets its code without the form, as hosted AuthKit does, unless
-      // the request names another user. A request from /oauth2/authorize keeps its consent flow.
+      // A browser still signed in gets its code without the form, as hosted AuthKit does. The code
+      // is for the user the browser signed in as: hosted AuthKit does not read `login_hint` before
+      // it resumes, so a hint for another user changes nothing. A request from /oauth2/authorize
+      // keeps its consent flow.
       const resumedSession =
         connect || !store.getData<boolean>(STORE_KEYS.interactiveRememberBrowser)
           ? undefined
@@ -930,7 +932,6 @@ export function authRoutes(ctx: RouteContext): void {
       if (
         signedIn &&
         !promptsLogin &&
-        (!loginHint || emailsMatch(loginHint, signedIn.email)) &&
         (!organizationId || activeOrganizationsFor(ws, signedIn.id).some((o) => o.id === organizationId))
       ) {
         return resolveAndRedirect(c, {
