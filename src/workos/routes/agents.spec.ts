@@ -909,24 +909,28 @@ describe('Agent Auth routes', () => {
       expect((await req(`/agents/instances/${minted.agent_instance_id}`, { method: 'DELETE' })).status).toBe(404);
     });
 
-    it('lists sessions filtered by instance and blueprint with derived status', async () => {
+    it('lists sessions filtered by instance, blueprint and organization with derived status', async () => {
       const { org, blueprint } = await seedWorld();
+      const other = seedOrg('Other Inc');
       const second = await json(await post('/agents/blueprints', { name: 'Other Agent' }));
       const a = await mintOk(blueprint.id, { type: 'autonomous', organization_id: org.id });
       const b = await mintOk(blueprint.id, { type: 'autonomous', organization_id: org.id });
       await mintOk(second.id, { type: 'autonomous', organization_id: org.id });
+      const elsewhere = await mintOk(blueprint.id, { type: 'autonomous', organization_id: other.id });
       ws().agentInstanceSessions.updateSilent(b.agent_instance_session_id, {
         expires_at: new Date(Date.now() - 1000).toISOString(),
       });
 
-      expect((await json(await req('/agents/sessions'))).data).toHaveLength(3);
+      expect((await json(await req('/agents/sessions'))).data).toHaveLength(4);
       const byBlueprint = await json(await req(`/agents/sessions?agent_blueprint_id=${blueprint.id}`));
-      expect(byBlueprint.data).toHaveLength(2);
+      expect(byBlueprint.data).toHaveLength(3);
       const byInstance = await json(await req(`/agents/sessions?agent_instance_id=${a.agent_instance_id}`));
       expect(byInstance.data).toHaveLength(2);
       expect(Object.keys(byInstance.data[0]).sort()).toEqual(SESSION_KEYS);
       const byOrg = await json(await req(`/agents/sessions?organization_id=${org.id}`));
       expect(byOrg.data).toHaveLength(3);
+      const byOtherOrg = await json(await req(`/agents/sessions?organization_id=${other.id}`));
+      expect(byOtherOrg.data.map((s: { id: string }) => s.id)).toEqual([elsewhere.agent_instance_session_id]);
       expect((await json(await req('/agents/sessions?organization_id=org_other'))).data).toHaveLength(0);
       const statuses = Object.fromEntries(byInstance.data.map((s: { id: string; status: string }) => [s.id, s.status]));
       expect(statuses[a.agent_instance_session_id]).toBe('active');
