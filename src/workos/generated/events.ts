@@ -53,6 +53,9 @@ export const EVENTS = {
   authenticationSsoStarted: 'authentication.sso_started',
   authenticationSsoSucceeded: 'authentication.sso_succeeded',
   authenticationSsoTimedOut: 'authentication.sso_timed_out',
+  authenticationFactorCreated: 'authentication_factor.created',
+  authenticationFactorDeleted: 'authentication_factor.deleted',
+  authenticationFactorVerified: 'authentication_factor.verified',
   connectionActivated: 'connection.activated',
   connectionDeactivated: 'connection.deactivated',
   connectionDeleted: 'connection.deleted',
@@ -202,6 +205,9 @@ export const SUBSCRIBABLE_EVENTS: readonly WorkOSEventName[] = [
   'authentication.sso_started',
   'authentication.sso_succeeded',
   'authentication.sso_timed_out',
+  'authentication_factor.created',
+  'authentication_factor.deleted',
+  'authentication_factor.verified',
   'connection.activated',
   'connection.deactivated',
   'connection.deleted',
@@ -571,6 +577,15 @@ export const EVENT_DATA_REQUIREMENTS: Record<string, { type?: string; status?: s
     'application.token_exchange_failed': { required: ['grant_type', 'client_id', 'issuer', 'error'] },
     'application.token_exchange_succeeded': {
       required: ['grant_type', 'client_id', 'user_id', 'email', 'organization_id', 'issuer', 'connection_id', 'jti'],
+    },
+    'authentication_factor.created': {
+      required: ['object', 'id', 'type', 'last_verified_at', 'created_at', 'updated_at'],
+    },
+    'authentication_factor.deleted': {
+      required: ['object', 'id', 'type', 'last_verified_at', 'created_at', 'updated_at'],
+    },
+    'authentication_factor.verified': {
+      required: ['object', 'id', 'type', 'last_verified_at', 'created_at', 'updated_at'],
     },
     'authentication.email_verification_failed': {
       type: 'email_verification',

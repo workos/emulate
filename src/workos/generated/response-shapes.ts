@@ -60,8 +60,8 @@ export const RESPONSE_SHAPE_REQUIREMENTS: Record<string, ResponseShapeRequiremen
   },
   authentication_factor: {
     schema: 'AuthenticationFactor',
-    properties: ['created_at', 'id', 'object', 'sms', 'totp', 'type', 'updated_at', 'user_id'],
-    required: ['created_at', 'id', 'object', 'type', 'updated_at'],
+    properties: ['created_at', 'id', 'last_verified_at', 'object', 'sms', 'totp', 'type', 'updated_at', 'user_id'],
+    required: ['created_at', 'id', 'last_verified_at', 'object', 'type', 'updated_at'],
   },
   authkit_oauth_resource: {
     schema: 'AuthkitOauthResource',
@@ -370,8 +370,8 @@ export const RESPONSE_SHAPE_REQUIREMENTS: Record<string, ResponseShapeRequiremen
 export const RESPONSE_ENVELOPE_REQUIREMENTS: Record<string, ResponseShapeRequirement> = {
   'GET /auth/factors/{id}': {
     schema: 'AuthenticationFactor',
-    properties: ['created_at', 'id', 'object', 'sms', 'totp', 'type', 'updated_at', 'user_id'],
-    required: ['created_at', 'id', 'object', 'type', 'updated_at'],
+    properties: ['created_at', 'id', 'last_verified_at', 'object', 'sms', 'totp', 'type', 'updated_at', 'user_id'],
+    required: ['created_at', 'id', 'last_verified_at', 'object', 'type', 'updated_at'],
   },
   'GET /connect/applications': {
     schema: 'ConnectApplicationList',
@@ -473,8 +473,8 @@ export const RESPONSE_ENVELOPE_REQUIREMENTS: Record<string, ResponseShapeRequire
   },
   'POST /auth/factors/enroll': {
     schema: 'AuthenticationFactorEnrolled',
-    properties: ['created_at', 'id', 'object', 'sms', 'totp', 'type', 'updated_at', 'user_id'],
-    required: ['created_at', 'id', 'object', 'type', 'updated_at'],
+    properties: ['created_at', 'id', 'last_verified_at', 'object', 'sms', 'totp', 'type', 'updated_at', 'user_id'],
+    required: ['created_at', 'id', 'last_verified_at', 'object', 'type', 'updated_at'],
   },
   'POST /authorization/organization_memberships/{organization_membership_id}/check': {
     schema: 'AuthorizationCheck',

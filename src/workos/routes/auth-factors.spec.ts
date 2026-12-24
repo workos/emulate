@@ -45,6 +45,7 @@ describe('Auth factor routes', () => {
     expect(factor.object).toBe('authentication_factor');
     expect(factor.type).toBe('totp');
     expect(factor.user_id).toBe(userId);
+    expect(factor.last_verified_at).toBeNull();
     expect(factor.totp.issuer).toBe('Acme');
     expect(factor.totp.user).toBe('alice');
     // 32 Base32 characters: what authenticator apps and TOTP libraries accept verbatim.
@@ -85,7 +86,7 @@ describe('Auth factor routes', () => {
       body: JSON.stringify({ code: getWorkOSStore(store).authChallenges.get(challengeId)!.code }),
     });
 
-  it('lists factors without their secrets', async () => {
+  it('lists factors with their last verification time but without their secrets', async () => {
     const { authentication_challenge: challenge } = await json(await enroll());
     await verifyEnrollment(challenge.id);
     const res = await req(`/user_management/users/${userId}/auth_factors`);
@@ -93,7 +94,9 @@ describe('Auth factor routes', () => {
     const body = await json(res);
     expect(body.data).toHaveLength(1);
     expect(body.data[0].totp).toEqual({ issuer: 'WorkOS Emulator', user: 'mfa@test.com' });
-    expect(body.data[0]).not.toHaveProperty('last_verified_at');
+    const verifiedAt = getWorkOSStore(store).authFactors.get(challenge.authentication_factor_id)!.last_verified_at;
+    expect(verifiedAt).not.toBeNull();
+    expect(body.data[0].last_verified_at).toBe(verifiedAt);
   });
 
   // Production lists verified factors only (`verifiedOnly: true`): enrolling is not enrolled

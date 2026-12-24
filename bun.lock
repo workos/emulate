@@ -20,7 +20,7 @@
         "@types/node": "~22.20.0",
         "@types/semver": "^7.7.1",
         "@workos-inc/node": "^10.8.0",
-        "@workos/openapi-spec": "^0.227.0",
+        "@workos/openapi-spec": "^0.229.0",
         "ajv": "^8.20.0",
         "ajv-formats": "^3.0.1",
         "husky": "^9.1.7",
@@ -157,7 +157,7 @@
 
     "@workos-inc/node": ["@workos-inc/node@10.8.0", "", {}, "sha512-BmKwxaouV4hYhoJ9K0UPLC9LTpVfvnayvAy3lG9ELbZBoEWeaKkXoYn4W+d3vK7SZQ4qj/8PE7ve7sUKXnpRDA=="],
 
-    "@workos/openapi-spec": ["@workos/openapi-spec@0.227.0", "", {}, "sha512-7DlMtNjymHGvqXtGM0m35obyazxkasX5Sq/D8ftLokzKMyveJN5vHERzXwbUA4PwQcAbWKQTUjKYqE81rf6EkQ=="],
+    "@workos/openapi-spec": ["@workos/openapi-spec@0.229.0", "", {}, "sha512-RpukHK3uTvp9Onps2ruWpGYJdJJsL/xG7uwqUAtgU+I7TEbcXjx9hT+7fBHc3gePJVcHFmIV2udOzO1TSdzOrg=="],
 
     "@zxcvbn-ts/core": ["@zxcvbn-ts/core@2.2.1", "", { "dependencies": { "fastest-levenshtein": "1.0.16" } }, "sha512-Cg1JyRpCDIF+Dh3nauqygmmCYxogNVZDxSn+9PgkPD1HZ2QiJe4elruVJrGmYRS7muGmZ1hNJq8ySQdPv6GHaw=="],
 
