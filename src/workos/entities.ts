@@ -206,12 +206,7 @@ export interface WorkOSAuthenticationFactor extends Entity {
   object: 'authentication_factor';
   user_id: string;
   type: 'totp';
-  /**
-   * When a challenge for this factor last verified, production's `last_verified_at`. Null until
-   * the enrollment challenge clears, and that null is what keeps an abandoned enrollment out of
-   * the factor list and out of the password grant's second-factor step. Not serialized: the
-   * spec's AuthenticationFactor has no such field.
-   */
+  /** The factor list and the password grant ignore this factor while this value is null. */
   last_verified_at: string | null;
   totp: {
     issuer: string;

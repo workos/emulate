@@ -516,17 +516,14 @@ export function verifyChallengeCode(
 const TOTP_QR_CODE =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 
-// Whether the factor has verified is a filter on the list, never a field of the factor.
-const AUTH_FACTOR_EXCLUDE = new Set([...INTERNAL_FIELDS, 'last_verified_at']);
-
 /** The spec's AuthenticationFactor: what GET and LIST return, secrets stripped. */
 export function formatAuthFactor(f: WorkOSAuthenticationFactor): Record<string, unknown> {
-  return { ...formatEntity(f, { exclude: AUTH_FACTOR_EXCLUDE }), totp: { issuer: f.totp.issuer, user: f.totp.user } };
+  return { ...formatEntity(f), totp: { issuer: f.totp.issuer, user: f.totp.user } };
 }
 
 /** The spec's AuthenticationFactorEnrolled: the one response that shows the secrets. */
 export function formatAuthFactorEnrolled(f: WorkOSAuthenticationFactor): Record<string, unknown> {
-  return { ...formatEntity(f, { exclude: AUTH_FACTOR_EXCLUDE }), totp: { ...f.totp, qr_code: TOTP_QR_CODE } };
+  return { ...formatEntity(f), totp: { ...f.totp, qr_code: TOTP_QR_CODE } };
 }
 
 /**

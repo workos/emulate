@@ -378,6 +378,9 @@ retired when another is issued.
 
 ### Enrolled means verified
 
+Each authentication factor includes `last_verified_at`. Its value is `null` until the first successful challenge.
+Each successful challenge sets it to the verification time in ISO 8601 format.
+
 `POST /user_management/users/{id}/auth_factors` creates the factor and the enrollment challenge that completes it, and until that challenge is verified at `POST /auth/challenges/{id}/verify` the factor is not enrolled: `GET /user_management/users/{id}/auth_factors` lists verified factors only, and the `password` grant — and the hosted login page — challenges a second factor only when the user has one. A test that wants the `mfa_challenge` step enrolls, verifies the enrollment challenge with a code computed from the returned `totp.secret` (or read off the store), and then signs in; an enrollment abandoned at the QR code changes nothing about how the user signs in, as it does live. Seeded `totp: true` factors come up verified.
 
 ## FGA / Authorization
