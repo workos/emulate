@@ -295,6 +295,18 @@ A second group with the same name in an organization is a `409` whose body is `{
 The group and group-membership lists refuse a query parameter they do not declare; see
 [Unknown Query Parameters](#unknown-query-parameters).
 
+`GET /organizations/{organizationId}/groups` applies `search` as production's `GroupsService` does.
+It first removes spaces from the start and end of the value.
+
+| `search`                                               | Groups in the list                                                    |
+| ------------------------------------------------------ | --------------------------------------------------------------------- |
+| Text                                                   | Groups with a name that contains the text, in any case                |
+| A full group ID, with or without `group_`, in any case | The group with that ID and groups with a name that contains the value |
+| Part of a group ID                                     | Only groups with a name that contains the value                       |
+| Empty or spaces only                                   | All groups of the organization                                        |
+
+`%` and `_` in `search` are plain characters here. Production reads them as `ILIKE` wildcards.
+
 ## Invitations
 
 `POST /user_management/invitations`: an open invitation to the same organization is `400 email_already_invited_to_organization`; without an organization, an open invitation for the address is `400 email_already_invited` and an existing account is `400 user_already_exists` (production lets through an account that only an organization invitation created, since its owner has not signed up; the emulator records no such distinction and refuses any existing account); an unknown `role_slug` is `400 invalid_role`; `expires_in_days` must be 1 to 30 (`expires_in_days_too_short`, `expires_in_days_too_long`) and defaults to 7 days; an unknown `organization_id` or `inviter_user_id` is a `404`.
@@ -308,7 +320,7 @@ An invitation's `state` is derived when it is read, so one expires on its own on
 - **One SSO connection per organization.** A second one is `400 {"message": "Organization 'org_…' already has a Connection.", "code": "connection_already_exists_for_organization", "organization_id": "org_…"}` — production's body exactly, which the OpenAPI spec does not list. Delete the connection first to replace it. OAuth connections do not count: they are environment-level in production, and an organization a seed binds one to can still hold its SSO connection. The same rule holds for directories, where the seed is the only way to create one: a second directory for an organization fails the boot.
 - **SAML and OIDC types only**, with the protocol's options present: `saml_options` carries `idp_metadata_url` or the manual IdP fields (`idp_sso_url` and at least one `idp_signing_certs` entry), `oidc_options` carries `discovery_endpoint`, `client_id` and a `client_secret` (or `token_authentication_method: private_key_jwt`). `connection_type` may be omitted and is then `GenericSAML` or `GenericOIDC` — production infers a vendor from the IdP, which the emulator cannot do. An OAuth or internal type is `connection_type_not_supported`; the cross-field failures (`connection_type_or_options_required`, `both_saml_and_oidc_options_provided`, `connection_type_conflicts_with_options`, `saml_options_required`, `oidc_options_required`, `incomplete_saml_options`, `ambiguous_saml_options`, `client_secret_required`) carry production's codes and messages. Certificates are not parsed and URLs are not fetched.
 - **A created connection starts `validating`** and announces nothing, as in production, where an IdP response has to prove the configuration first. The first login through it — `/sso/authorize` sends a `validating` connection through exactly as an active one — turns it `active` and emits `connection.activated`. A seeded connection keeps its declared `state` (default `active`) and its `domains`; the create endpoint has no `domains` field and ignores one, so a connection it makes has none. `name` defaults to the organization's name.
-- `GET /connections` lists SSO connections only: the OAuth, Magic Link and TestIdp types are left out, as production's listing leaves them out. The `organization_id`, `connection_type`, `domain` and `state` filters apply before the list is paged.
+- `GET /connections` lists SSO connections only: the OAuth, Magic Link and TestIdp types are left out, as production's listing leaves them out. The `organization_id`, `connection_type`, `domain`, `state` and `search` filters apply before the list is paged. `search` matches part of the connection name in any case, as production's `ILIKE` on the name does. It does not trim the value or check the organization name or the domains. `%` and `_` are plain characters here. Production reads them as wildcards.
 - Every connection, in responses and in `connection.*` events, carries the deprecated `status` the spec requires beside `state`: `linked` for an `active` or `validating` connection and `unlinked` for an `inactive` one, as production derives it. `connection.activated` and `connection.deactivated` also carry the legacy `external_key` their payloads require; the REST Connection object has no such field, and `connection.deleted` carries neither.
 
 The authorization and token endpoints check what production checks:
@@ -342,6 +354,20 @@ one directory, as it holds one SSO connection. `DELETE /directories/:id` answers
 with the text body `Accepted`, as production does when it queues the deletion, and emits a delivered
 `dsync.deleted` — except for an `unlinked` directory with no groups, which production deletes
 silently. Removing a user from a group emits `dsync.group.user_removed`.
+
+`GET /directories` applies `domain` as production's controller does. Production keeps no domain on a directory.
+The controller trims the value and changes it to lowercase. It then finds the organization that holds the domain
+and lists the directories of that organization. A domain in any state counts.
+
+| Request                             | Directories in the list                                            |
+| ----------------------------------- | ------------------------------------------------------------------ |
+| `domain` that an organization holds | The directories of that organization                               |
+| `domain` that no organization holds | All directories. The filter has no effect.                         |
+| `domain` with `organization_id`     | The directories of `organization_id`. The filter ignores `domain`. |
+
+The filter reads the domains of the organization, which a seed gives in `organizations[].domains`.
+It does not read the `domain` of a seeded directory. The response shows that seeded `domain`.
+Production shows the first domain of the organization there.
 
 ## Multi-Factor Auth
 
@@ -692,6 +718,9 @@ implemented. Agent access tokens are signed with the emulator key (`typ: at+jwt`
 `sub_profile: ai_agent`) so JWKS validation works; delegated permissions are recomputed from the
 member's current role at every mint and refresh. Agent tokens carry the `workos-emulate` placeholder
 audience, since nothing at the API-key-authenticated token endpoint names a client.
+
+`GET /agents/sessions` applies `organization_id`, `agent_instance_id` and `agent_blueprint_id` before it pages the list.
+`organization_id` selects the sessions of the instances that act in that organization, as production's query does.
 
 ## Unknown Query Parameters
 

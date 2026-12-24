@@ -762,9 +762,11 @@ export function agentRoutes(ctx: RouteContext): void {
   app.get('/agents/sessions', (c) => {
     const url = new URL(c.req.url);
     const params = parseListParams(url);
+    const organizationId = url.searchParams.get('organization_id');
     const instanceId = url.searchParams.get('agent_instance_id');
     const blueprintId = url.searchParams.get('agent_blueprint_id');
     const filter = (s: WorkOSAgentInstanceSession) =>
+      (!organizationId || ws.agentInstances.get(s.agent_instance_id)?.organization_id === organizationId) &&
       (!instanceId || s.agent_instance_id === instanceId) &&
       (!blueprintId || ws.agentInstances.get(s.agent_instance_id)?.agent_blueprint_id === blueprintId);
     return c.json(formatListResponse(ws.agentInstanceSessions.list({ ...params, filter }), formatAgentInstanceSession));

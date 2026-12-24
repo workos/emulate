@@ -1,5 +1,6 @@
 import {
   type RouteContext,
+  ID_PREFIXES,
   notFound,
   WorkOSApiError,
   validationError,
@@ -16,6 +17,19 @@ export const MAX_GROUP_NAME_LENGTH = 256;
 export const MAX_GROUP_DESCRIPTION_LENGTH = 150;
 /** Production's `DEFAULT_MAX_MEMBERS_PER_GROUP` (`group-memberships.service.ts`), its feature flag's default. */
 export const MAX_MEMBERS_PER_GROUP = 500;
+
+// Production's GROUP_ID_SEARCH_REGEX (api-services/src/groups/groups.service.ts).
+const GROUP_ID_SEARCH = /^(?:group_)?([0-9A-HJKMNP-TV-Z]{26})$/i;
+
+/** A full ULID can match the ID as well as the name. A blank term applies no filter. */
+function groupSearchMatcher(term: string | null): (group: { id: string; name: string }) => boolean {
+  const search = term?.trim();
+  if (!search) return () => true;
+  const ulid = GROUP_ID_SEARCH.exec(search)?.[1];
+  const id = ulid ? `${ID_PREFIXES.group}_${ulid.toUpperCase()}` : undefined;
+  const needle = search.toLowerCase();
+  return (group) => group.id === id || group.name.toLowerCase().includes(needle);
+}
 
 /**
  * The `name` a request body carries, held to production's DTO: a non-empty string of at most
@@ -115,9 +129,10 @@ export function groupRoutes(ctx: RouteContext): void {
 
     const url = new URL(c.req.url);
     const params = parseListParams(url);
+    const matchesSearch = groupSearchMatcher(url.searchParams.get('search'));
     const result = ws.groups.list({
       ...params,
-      filter: (g) => g.organization_id === organizationId,
+      filter: (g) => g.organization_id === organizationId && matchesSearch(g),
     });
 
     return c.json(formatListResponse(result, formatGroup));

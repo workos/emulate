@@ -292,6 +292,7 @@ export function connectionRoutes(ctx: RouteContext): void {
     const typeFilter = url.searchParams.get('connection_type') ?? undefined;
     const domainFilter = url.searchParams.get('domain') ?? undefined;
     const stateFilter = url.searchParams.get('state') ?? undefined;
+    const search = url.searchParams.get('search') ?? undefined;
 
     const result = ws.connections.list({
       ...params,
@@ -302,6 +303,7 @@ export function connectionRoutes(ctx: RouteContext): void {
         if (typeFilter && conn.connection_type !== typeFilter) return false;
         if (domainFilter && !conn.domains.some((d) => d.domain === domainFilter)) return false;
         if (stateFilter && conn.state !== stateFilter) return false;
+        if (search && !conn.name.toLowerCase().includes(search.toLowerCase())) return false;
         return true;
       },
     });
