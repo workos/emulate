@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.25.0](https://github.com/workos/emulate/compare/v0.24.0...v0.25.0) (2026-12-24)
+
+
+### Features
+
+* **interactive:** keep the browser signed in with --remember-browser ([#255](https://github.com/workos/emulate/issues/255)) ([9ed908f](https://github.com/workos/emulate/commit/9ed908fac9f39da6c1a30e61fac15d428a0560da))
+
+
+### Bug Fixes
+
+* **lists:** apply the search, domain and organization_id filters ([#257](https://github.com/workos/emulate/issues/257)) ([022a476](https://github.com/workos/emulate/commit/022a4769a9014e05bbdb512ae3ef675cdf2894e4))
+
 ## [0.24.0](https://github.com/workos/emulate/compare/v0.23.0...v0.24.0) (2026-12-21)
 
 
