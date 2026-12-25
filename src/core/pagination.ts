@@ -4,11 +4,17 @@ export interface Entity {
   updated_at: string;
 }
 
+/**
+ * `normal` lists newest first, like `desc`, with the cursors the other way around: `before` leads
+ * to older items and `after` to newer ones.
+ */
+export type PaginationOrder = 'asc' | 'desc' | 'normal';
+
 export interface CursorPaginationOptions<T> {
   filter?: (item: T) => boolean;
   sort?: (a: T, b: T) => number;
   limit?: number;
-  order?: 'asc' | 'desc';
+  order?: PaginationOrder;
   before?: string;
   after?: string;
 }
@@ -23,7 +29,7 @@ export interface CursorPaginatedResult<T> {
 
 export function parseListParams(url: URL) {
   const limit = parseInt(url.searchParams.get('limit') ?? '10') || 10;
-  const order = (url.searchParams.get('order') as 'asc' | 'desc') ?? 'desc';
+  const order = (url.searchParams.get('order') as PaginationOrder) ?? 'desc';
   const before = url.searchParams.get('before') ?? undefined;
   const after = url.searchParams.get('after') ?? undefined;
   return { limit, order, before, after };
@@ -44,6 +50,16 @@ export function cursorPaginate<T extends Entity>(
   items: T[],
   options: CursorPaginationOptions<T> = {},
 ): CursorPaginatedResult<T> {
+  if (options.order === 'normal') {
+    const { data, list_metadata } = cursorPaginate(items, {
+      ...options,
+      order: 'desc',
+      before: options.after,
+      after: options.before,
+    });
+    return { data, list_metadata: { before: list_metadata.after, after: list_metadata.before } };
+  }
+
   // Callers must pass a fresh array (e.g. Collection.all()) — sort mutates in-place
   let filtered = options.filter ? items.filter(options.filter) : items;
 
