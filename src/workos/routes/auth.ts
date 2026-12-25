@@ -1871,13 +1871,37 @@ export function authRoutes(ctx: RouteContext): void {
           );
         }
 
+        const selectedUser = ws.users.get(pending.user_id);
+        if (!selectedUser) throw notFound('User');
+
+        // An organization that requires SSO cannot be entered through a non-SSO sign-in: the
+        // hosted picker would have sent the selection to /sso/authorize, so leaving the choice to
+        // this grant must refuse it too. Checked before the pending token is consumed so the
+        // client can send the user to one of the returned connections, or let them choose another
+        // organization. Mirrors production's 400 sso_required error body.
+        if (pending.auth_method !== 'SSO' && org.require_sso === true) {
+          const ssoConnections = organizationSsoConnections(ws, orgId);
+          if (ssoConnections.length > 0) {
+            return c.json(
+              {
+                error: 'sso_required',
+                error_description: 'User must authenticate using one of the matching connections.',
+                email: selectedUser.email,
+                connection_ids: ssoConnections.map((conn) => conn.id),
+                pending_authentication_token: pendingToken,
+              },
+              400,
+            );
+          }
+        }
+
         // An invitation deferred to the selection step (one naming no organization of its own) is
         // revalidated on the same before-consumption rule as the MFA grant above.
         const deferredInvitation = pending.invitation_token ? resolveInvitation(pending.invitation_token) : null;
 
         store.setData(`${STORE_KEY_PREFIXES.pendingAuth}${pendingToken}`, undefined);
 
-        user = ws.users.get(pending.user_id);
+        user = selectedUser;
         organizationId = orgId;
         invitation = deferredInvitation;
         authMethod = pending.auth_method;

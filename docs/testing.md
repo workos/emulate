@@ -537,7 +537,7 @@ A client that resolves `organization_selection_required` itself, as one that sen
 | `organization_id` passed                            | As without the option: the code is scoped to it, and one the user is not an active member of is refused                                                          |
 | From `/oauth2/authorize` (`connect_request`)        | The page is still served: `/oauth2/token` has no selection step, so a code without an organization would start a session scoped to none                          |
 
-The password page and its gates still run first. The session the selection grant starts then reports `Password`, and the grant emits that method's event, not the last gate's, as when the API's `password` grant and the grant of any gate are followed by the selection grant. Under `--remember-browser`, the browser is linked to that session.
+The password page and its gates still run first. The session the selection grant starts then reports `Password`, and the grant emits that method's event, not the last gate's, as when the API's `password` grant and the grant of any gate are followed by the selection grant. Under `--remember-browser`, the browser is linked to that session. Selecting an organization whose `require_sso` policy applies (and that holds an SSO connection) returns `400 sso_required` with its `connection_ids` and leaves the pending token unconsumed, rather than starting a non-SSO session.
 
 ### Staying signed in
 
