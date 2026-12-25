@@ -17,6 +17,8 @@ export const STORE_KEYS = {
   interactiveHideAccounts: 'interactiveHideAccounts',
   /** Set alongside interactiveAuth when a browser that signed in on the AuthKit login page stays signed in. */
   interactiveRememberBrowser: 'interactiveRememberBrowser',
+  /** Set alongside interactiveAuth when the AuthKit sign-in leaves the organization choice to the code exchange. */
+  interactiveSkipOrganizationSelection: 'interactiveSkipOrganizationSelection',
   allowedRedirectHosts: 'allowedRedirectHosts',
 } as const;
 

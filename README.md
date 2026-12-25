@@ -110,6 +110,7 @@ workos-emulate --interactive          # serve login pages for E2E browser testin
 workos-emulate --interactive-password # ...and ask for a password after the email
 workos-emulate --hide-accounts        # ...with only the email field, no account list
 workos-emulate --remember-browser     # ...and a signed-in browser skips the form until logout
+workos-emulate --skip-organization-selection  # ...and the exchange, not a page, asks for the organization
 workos-emulate --signing-key ci-key.pem --issuer https://api.workos.com  # stable JWKS and iss
 workos-emulate --redirect-hosts app.example.test  # allow a non-localhost redirect_uri
 workos-emulate --public-url https://workos.dev.example.test  # build minted links from the URL clients reach

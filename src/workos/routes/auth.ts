@@ -239,6 +239,11 @@ interface PendingAuth {
   reason: PendingAuthReason;
   /** Carried across an MFA challenge so the second factor doesn't drop a pending invitation. */
   invitation_token?: string | null;
+  /**
+   * The browser an authorization code was minted for under --remember-browser, carried to the
+   * organization-selection grant so the session it starts is the one the browser is linked to.
+   */
+  browser_session?: string | null;
 }
 
 /**
@@ -791,7 +796,15 @@ export function authRoutes(ctx: RouteContext): void {
     // client with organization_selection_required, which it cannot act on mid-callback.
     // Interactive only: a headless caller drives the documented API and handles that response
     // itself, and this is the one mode that can put a page in front of a human.
-    if (!organizationId && interactive) {
+    //
+    // --skip-organization-selection is for a client that does handle that response, as one that
+    // sends people straight to a social provider must: the code carries no organization and the
+    // exchange asks, as it does for a headless caller. Not for a /oauth2/authorize sign-in: its
+    // code is redeemed at /oauth2/token, which has no selection step and would start a session
+    // scoped to no organization.
+    const skipSelection =
+      !!store.getData<boolean>(STORE_KEYS.interactiveSkipOrganizationSelection) && !params.connectRequest;
+    if (!organizationId && interactive && !skipSelection) {
       const selectable = activeOrganizationsFor(ws, user.id);
       if (selectable.length > 1) {
         const hiddenFields: Record<string, string> = { ...carriedFields(params), email: user.email };
@@ -820,12 +833,16 @@ export function authRoutes(ctx: RouteContext): void {
     // hosted AuthKit keeps it: the cookie set with this code lets the next authorize request skip
     // the form. Not for a /oauth2/authorize sign-in: its code is redeemed at /oauth2/token, which
     // links no browser session, so a cookie set here would only replace the browser's linked one.
+    // One expiry for the code and the browser's record of it, so the record can be linked for as
+    // long as the code can be exchanged.
+    const codeExpiresAt = expiresIn(10);
     const browserSession =
       interactive && !params.connectRequest && store.getData<boolean>(STORE_KEYS.interactiveRememberBrowser)
         ? startBrowserSession(store, ws, {
             userId: user.id,
             resumed: params.resumedSession ?? null,
             authMethod: login?.auth_method ?? null,
+            expiresAt: codeExpiresAt,
           })
         : null;
     const authCode = ws.authCodes.insert({
@@ -833,7 +850,7 @@ export function authRoutes(ctx: RouteContext): void {
       organization_id: organizationId,
       code: generateId('auth_code'),
       redirect_uri: redirectUri,
-      expires_at: expiresIn(10),
+      expires_at: codeExpiresAt,
       code_challenge: codeChallenge ?? null,
       code_challenge_method: codeChallengeMethod ?? null,
       client_id: clientId,
@@ -1864,6 +1881,8 @@ export function authRoutes(ctx: RouteContext): void {
         organizationId = orgId;
         invitation = deferredInvitation;
         authMethod = pending.auth_method;
+        // The browser a code deferred here was minted for: this grant starts the session it links to.
+        browserSessionToken = pending.browser_session ?? null;
         break;
       }
 
@@ -1955,7 +1974,9 @@ export function authRoutes(ctx: RouteContext): void {
         // (as with mfa_challenge above); the pending token, organization list and user mirror
         // WorkOS. The pending token carries the method so the session the organization-selection
         // grant eventually creates reports the original factor rather than 'unknown', and any
-        // still-unspent invitation so the selection step can finish accepting it.
+        // still-unspent invitation so the selection step can finish accepting it. It carries the
+        // browser an authorization code was minted for too, which only the session the selection
+        // grant starts can link: this request starts none.
         const pendingToken = generateId('pending');
         store.setData(`${STORE_KEY_PREFIXES.pendingAuth}${pendingToken}`, {
           user_id: user.id,
@@ -1963,7 +1984,8 @@ export function authRoutes(ctx: RouteContext): void {
           auth_method: sessionAuthMethod ?? authMethod,
           reason: 'OrganizationSelection',
           invitation_token: invitation?.token ?? null,
-        });
+          browser_session: browserSessionToken,
+        } satisfies PendingAuth);
         return c.json(
           {
             code: 'organization_selection_required',

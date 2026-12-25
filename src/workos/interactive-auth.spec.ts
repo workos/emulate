@@ -313,6 +313,135 @@ describe('--hide-accounts', () => {
 });
 
 /**
+ * `interactiveAuth: { skipOrganizationSelection: true }` leaves the organization choice to the code
+ * exchange, for a client that resolves organization_selection_required itself.
+ */
+describe('Interactive Auth Mode with the organization choice left to the exchange', () => {
+  const seed = {
+    users: [{ email: 'multi@example.com' }],
+    organizations: [
+      { name: 'Alpha', memberships: [{ email: 'multi@example.com' }] },
+      { name: 'Beta', memberships: [{ email: 'multi@example.com' }] },
+    ],
+  };
+  const signIn = (url: string) =>
+    fetch(`${url}/user_management/authorize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ redirect_uri: 'http://localhost:3000/callback', email: 'multi@example.com' }),
+      redirect: 'manual',
+    });
+
+  it('serves the organization page by default', async () => {
+    const emulator = await createEmulator({ port: 0, interactiveAuth: true, seed });
+    try {
+      const res = await signIn(emulator.url);
+      expect(res.status).toBe(200);
+      expect(await res.text()).toContain('Select an organization');
+    } finally {
+      await emulator.close();
+    }
+  });
+
+  it('mints a code with no organization, also after reset()', async () => {
+    const emulator = await createEmulator({ port: 0, interactiveAuth: { skipOrganizationSelection: true }, seed });
+    try {
+      for (const round of ['before', 'after']) {
+        if (round === 'after') emulator.reset();
+        const res = await signIn(emulator.url);
+        expect(res.status).toBe(302);
+        const code = new URL(res.headers.get('location') ?? '').searchParams.get('code') ?? '';
+        expect(getWorkOSStore(emulator.store).authCodes.findOneBy('code', code)?.organization_id).toBeNull();
+      }
+    } finally {
+      await emulator.close();
+    }
+  });
+});
+
+describe('--skip-organization-selection', () => {
+  /** A CLI-started emulator holds no users, so the test creates one in two organizations. */
+  const seedMultiOrgUser = async (startup: CliStartup) => {
+    const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${startup.apiKey}` };
+    const user = (await (
+      await fetch(`${startup.url}/user_management/users`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ email: 'multi@example.com' }),
+      })
+    ).json()) as { id: string };
+    for (const name of ['Alpha', 'Beta']) {
+      const org = (await (
+        await fetch(`${startup.url}/organizations`, { method: 'POST', headers, body: JSON.stringify({ name }) })
+      ).json()) as { id: string };
+      const membership = await fetch(`${startup.url}/user_management/organization_memberships`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ user_id: user.id, organization_id: org.id }),
+      });
+      expect(membership.status).toBe(201);
+    }
+  };
+  const signIn = (startup: CliStartup) =>
+    fetch(`${startup.url}/user_management/authorize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ redirect_uri: 'http://localhost:3000/callback', email: 'multi@example.com' }),
+      redirect: 'manual',
+    });
+  /** The exchange of the code a sign-in redirected with: what a client's callback gets. */
+  const exchange = (startup: CliStartup, res: Response) =>
+    fetch(`${startup.url}/user_management/authenticate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_id: 'client_test',
+        client_secret: startup.apiKey,
+        grant_type: 'authorization_code',
+        code: new URL(res.headers.get('location')!).searchParams.get('code'),
+      }),
+    });
+  const expectSelectionRequired = async (exchanged: Response) => {
+    expect(exchanged.status).toBe(403);
+    expect(((await exchanged.json()) as { code: string }).code).toBe('organization_selection_required');
+  };
+
+  it('skips the organization page, and implies --interactive', async () => {
+    await withCli(['--skip-organization-selection'], {}, async (startup) => {
+      const page = await fetch(`${startup.url}/user_management/authorize?redirect_uri=http://localhost:3000/callback`);
+      expect(page.status).toBe(200);
+      expect(await page.text()).toContain('name="email"');
+
+      await seedMultiOrgUser(startup);
+      const res = await signIn(startup);
+      expect(res.status).toBe(302);
+      await expectSelectionRequired(await exchange(startup, res));
+    });
+  }, 20000);
+
+  it('reads WORKOS_EMULATE_SKIP_ORGANIZATION_SELECTION, which implies interactive mode too', async () => {
+    await withCli([], { WORKOS_EMULATE_SKIP_ORGANIZATION_SELECTION: '1' }, async (startup) => {
+      const page = await fetch(`${startup.url}/user_management/authorize?redirect_uri=http://localhost:3000/callback`);
+      expect(await page.text()).toContain('name="email"');
+
+      await seedMultiOrgUser(startup);
+      const res = await signIn(startup);
+      expect(res.status).toBe(302);
+      await expectSelectionRequired(await exchange(startup, res));
+    });
+  }, 20000);
+
+  it('keeps the organization page without it', async () => {
+    await withCli(['--interactive'], {}, async (startup) => {
+      await seedMultiOrgUser(startup);
+      const res = await signIn(startup);
+      expect(res.status).toBe(200);
+      expect(await res.text()).toContain('Select an organization');
+    });
+  }, 20000);
+});
+
+/**
  * The opt-in password step. Plain interactive mode stays one form fill per login; only
  * `interactiveAuth: { password: true }` puts a password page between the email and the code.
  */
@@ -946,5 +1075,94 @@ describe('Interactive Auth Mode with the password step', () => {
     } finally {
       await own.close();
     }
+  });
+});
+
+describe('Interactive Auth Mode with the password step and the organization choice left to the exchange', () => {
+  let emulator: Emulator;
+
+  beforeAll(async () => {
+    emulator = await createEmulator({
+      port: 0,
+      interactiveAuth: { password: true, skipOrganizationSelection: true },
+      seed: {
+        users: [{ email: 'gated@example.com', password: 'correct-horse', email_verified: true, totp: true }],
+        organizations: [
+          { name: 'Alpha', memberships: [{ email: 'gated@example.com' }] },
+          { name: 'Beta', memberships: [{ email: 'gated@example.com' }] },
+        ],
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await emulator.close();
+  });
+
+  const submit = (fields: Record<string, string>) =>
+    fetch(`${emulator.url}/user_management/authorize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        redirect_uri: 'http://localhost:3000/callback',
+        client_id: 'client_test',
+        ...fields,
+      }),
+      redirect: 'manual',
+    });
+  const authenticate = (body: Record<string, unknown>) =>
+    fetch(`${emulator.url}/user_management/authenticate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client_id: 'client_test', client_secret: emulator.apiKey, ...body }),
+    });
+
+  // The page's gates still run first. The selection grant then starts the session, and reports
+  // what it reports after the API's password and mfa-totp grants: the primary method and its event.
+  it('runs the second factor first, and the selection grant reports the password', async () => {
+    const ws = getWorkOSStore(emulator.store);
+    const before = ws.events.all().length;
+    const html = await (await submit({ email: 'gated@example.com', password: 'correct-horse' })).text();
+    expect(html).toContain('Enter your one-time code');
+    const token = html.match(/name="pending_authentication_token" value="([^"]+)"/)?.[1] ?? '';
+    const login = emulator.store.getData<{ challenge_id: string }>(`${STORE_KEY_PREFIXES.interactiveLogin}${token}`);
+    const res = await submit({
+      email: 'gated@example.com',
+      pending_authentication_token: token,
+      code: ws.authChallenges.get(login?.challenge_id ?? '')?.code ?? '',
+    });
+    expect(res.status).toBe(302);
+
+    const exchanged = await authenticate({
+      grant_type: 'authorization_code',
+      code: new URL(res.headers.get('location')!).searchParams.get('code'),
+    });
+    expect(exchanged.status).toBe(403);
+    const selection = (await exchanged.json()) as {
+      code: string;
+      pending_authentication_token: string;
+      organizations: Array<{ id: string; name: string }>;
+    };
+    expect(selection.code).toBe('organization_selection_required');
+
+    const beta = selection.organizations.find((o) => o.name === 'Beta')!;
+    const selected = await authenticate({
+      grant_type: 'urn:workos:oauth:grant-type:organization-selection',
+      pending_authentication_token: selection.pending_authentication_token,
+      organization_id: beta.id,
+    });
+    expect(selected.status).toBe(200);
+    const body = (await selected.json()) as { organization_id: string; authentication_method: string };
+    expect(body.organization_id).toBe(beta.id);
+    expect(body.authentication_method).toBe('Password');
+    // One success for the whole sign-in, from the selection grant: none from the second factor's
+    // page or from the exchange that answered 403.
+    expect(
+      ws.events
+        .all()
+        .slice(before)
+        .map((e: { event: string }) => e.event)
+        .filter((event: string) => event.startsWith('authentication.') && event.endsWith('_succeeded')),
+    ).toEqual(['authentication.password_succeeded']);
   });
 });

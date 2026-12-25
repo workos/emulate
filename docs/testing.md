@@ -528,6 +528,17 @@ test('multi-organization login', async ({ page }) => {
 });
 ```
 
+A client that resolves `organization_selection_required` itself, as one that sends people straight to a social provider must, can leave the question to the exchange instead. Pass `--skip-organization-selection` (CLI, implies `--interactive`), set `WORKOS_EMULATE_SKIP_ORGANIZATION_SELECTION=1`, or pass `interactiveAuth: { skipOrganizationSelection: true }` (programmatic). It is off by default.
+
+| Sign-in, with the option on                         | Result                                                                                                                                                           |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| User in several organizations, no `organization_id` | No page. The code carries no organization, and its exchange answers `403 organization_selection_required`; the organization-selection grant finishes the sign-in |
+| User in one organization, or none                   | As without the option: the exchange scopes the session to that organization, or to none                                                                          |
+| `organization_id` passed                            | As without the option: the code is scoped to it, and one the user is not an active member of is refused                                                          |
+| From `/oauth2/authorize` (`connect_request`)        | The page is still served: `/oauth2/token` has no selection step, so a code without an organization would start a session scoped to none                          |
+
+The password page and its gates still run first. The session the selection grant starts then reports `Password`, and the grant emits that method's event, not the last gate's, as when the API's `password` grant and the grant of any gate are followed by the selection grant. Under `--remember-browser`, the browser is linked to that session.
+
 ### Staying signed in
 
 Hosted AuthKit remembers the browser that signed in. Pass `--remember-browser` (CLI, implies `--interactive`), set `WORKOS_EMULATE_REMEMBER_BROWSER=1`, or pass `interactiveAuth: { rememberBrowser: true }` (programmatic) to do the same. It is off by default, because existing suites expect the login page on every request. The emulator then remembers the browser with an `HttpOnly` cookie on its own host, `wos_emulate_authkit_session`, set on the redirect that carries the code. The exchange of that code links the cookie to the session it starts.
@@ -544,7 +555,7 @@ The exchange of a resumed code starts a new session and links it to the cookie t
 
 A `login_hint`, a `screen_hint` and the other `prompt` values do not stop a resume. The code is for the remembered user, also when `login_hint` names another user. Each page of a `prompt=login` sign-in carries the `prompt`, so a link back to the email page also serves the login page.
 
-The organization page still applies to a resumed sign-in, without a password step after it. A resumed sign-in reports the method of the sign-in it resumed. A sign-in through `/oauth2/authorize` sets no cookie.
+The organization page still applies to a resumed sign-in, without a password step after it, unless `--skip-organization-selection` leaves the choice to the exchange. A resumed sign-in reports the method of the sign-in it resumed. A sign-in through `/oauth2/authorize` sets no cookie.
 
 The cookie has a fixed name, and browsers do not separate cookies by port. An app on the same hostname receives the cookie, and two emulators on one hostname in one browser context replace the cookie of each other. The cookie is `Secure` when the [public URL](tokens.md#public-url) is `https`, not when the request is. Each Playwright browser context has its own cookies, so tests do not share a sign-in.
 
