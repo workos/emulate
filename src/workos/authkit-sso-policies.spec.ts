@@ -4,8 +4,9 @@
  * seed that sets neither keeps the hosted flow.
  */
 import { describe, it, expect, afterEach } from 'bun:test';
-import { createEmulator, type Emulator, type EmulatorSeedConfig } from '../index.js';
+import { createEmulator, type Emulator, type EmulatorSeedConfig, type InteractiveAuthOptions } from '../index.js';
 import { validateSeedConfig } from './config-validator.js';
+import { getWorkOSStore } from './store.js';
 
 const callback = 'http://localhost:3000/callback';
 
@@ -60,7 +61,7 @@ describe('Hosted AuthKit SSO policies', () => {
     ],
   };
 
-  async function boot(options: { interactiveAuth?: boolean } = {}) {
+  async function boot(options: { interactiveAuth?: boolean | InteractiveAuthOptions } = {}) {
     emulator = await createEmulator({ port: 0, seed, ...options });
     const res = await fetch(`${emulator.url}/organizations`, { headers: { Authorization: 'Bearer sk_test_default' } });
     const { data } = (await res.json()) as { data: Array<{ id: string; name: string }> };
@@ -263,5 +264,104 @@ describe('Hosted AuthKit SSO policies', () => {
       'organizations[0].domain_policy[2]',
       'organizations[1].domain_policy[0]',
     ]);
+  });
+
+  it('refuses selecting an SSO-required organization through organization-selection under skipOrganizationSelection', async () => {
+    const orgs = await boot({ interactiveAuth: { skipOrganizationSelection: true } });
+    const connsRes = await fetch(`${emulator!.url}/connections?organization_id=${orgs.Globex}`, {
+      headers: { Authorization: 'Bearer sk_test_default' },
+    });
+    const globexConnId = ((await connsRes.json()) as { data: Array<{ id: string }> }).data[0].id;
+
+    // both@shared.test belongs to Globex (require_sso) and Initech (non-SSO), both verifying
+    // shared.test, so authorize cannot decide yet and defers the choice to the exchange.
+    const submit = await fetch(`${emulator!.url}/user_management/authorize`, {
+      method: 'POST',
+      redirect: 'manual',
+      body: new URLSearchParams({ client_id: 'client_x', redirect_uri: callback, email: 'both@shared.test' }),
+    });
+    expect(submit.status).toBe(302);
+    const code = new URL(submit.headers.get('location')!).searchParams.get('code')!;
+
+    const exchanged = await exchange(code);
+    expect(exchanged.status).toBe(403);
+    expect(exchanged.body.code).toBe('organization_selection_required');
+    const pendingToken = exchanged.body.pending_authentication_token as string;
+
+    const refused = await fetch(`${emulator!.url}/user_management/authenticate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        grant_type: 'urn:workos:oauth:grant-type:organization-selection',
+        pending_authentication_token: pendingToken,
+        organization_id: orgs.Globex,
+        client_id: 'client_x',
+        client_secret: 'sk_test_default',
+      }),
+    });
+    expect(refused.status).toBe(400);
+    const refusedBody = (await refused.json()) as Record<string, unknown>;
+    expect(refusedBody).toEqual({
+      error: 'sso_required',
+      error_description: 'User must authenticate using one of the matching connections.',
+      email: 'both@shared.test',
+      connection_ids: [globexConnId],
+      pending_authentication_token: pendingToken,
+    });
+    expect(getWorkOSStore(emulator!.store).sessions.all()).toHaveLength(0);
+
+    // The pending token was not consumed, so choosing the non-SSO organization still succeeds.
+    const allowed = await fetch(`${emulator!.url}/user_management/authenticate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        grant_type: 'urn:workos:oauth:grant-type:organization-selection',
+        pending_authentication_token: pendingToken,
+        organization_id: orgs.Initech,
+        client_id: 'client_x',
+        client_secret: 'sk_test_default',
+      }),
+    });
+    expect(allowed.status).toBe(200);
+    expect(((await allowed.json()) as { organization_id: string }).organization_id).toBe(orgs.Initech);
+  });
+
+  it('still allows organization-selection for a require_sso organization that holds no SSO connection', async () => {
+    emulator = await createEmulator({
+      port: 0,
+      interactiveAuth: { skipOrganizationSelection: true },
+      seed: {
+        users: [{ email: 'both@shared.test' }],
+        organizations: [
+          { name: 'NoConnSSO', require_sso: true, memberships: [{ email: 'both@shared.test' }] },
+          { name: 'Plain', memberships: [{ email: 'both@shared.test' }] },
+        ],
+      },
+    });
+    const submit = await fetch(`${emulator.url}/user_management/authorize`, {
+      method: 'POST',
+      redirect: 'manual',
+      body: new URLSearchParams({ client_id: 'client_x', redirect_uri: callback, email: 'both@shared.test' }),
+    });
+    const code = new URL(submit.headers.get('location')!).searchParams.get('code')!;
+    const exchanged = await exchange(code);
+    expect(exchanged.status).toBe(403);
+    const noConn = (exchanged.body.organizations as Array<{ id: string; name: string }>).find(
+      (o) => o.name === 'NoConnSSO',
+    )!;
+
+    const selected = await fetch(`${emulator.url}/user_management/authenticate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        grant_type: 'urn:workos:oauth:grant-type:organization-selection',
+        pending_authentication_token: exchanged.body.pending_authentication_token,
+        organization_id: noConn.id,
+        client_id: 'client_x',
+        client_secret: 'sk_test_default',
+      }),
+    });
+    expect(selected.status).toBe(200);
+    expect(((await selected.json()) as { organization_id: string }).organization_id).toBe(noConn.id);
   });
 });

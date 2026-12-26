@@ -392,6 +392,111 @@ describe('Hosted sign-in browser session', () => {
   });
 });
 
+/**
+ * With skipOrganizationSelection, the exchange of a multi-organization code starts no session: the
+ * organization-selection grant does. The browser has to be linked to that session, or it would never
+ * stay signed in.
+ */
+describe('Hosted sign-in browser session with the organization choice left to the exchange', () => {
+  let emulator: Emulator;
+
+  beforeAll(async () => {
+    emulator = await createEmulator({
+      port: 0,
+      interactiveAuth: { password: true, rememberBrowser: true, skipOrganizationSelection: true },
+      seed: {
+        users: [{ email: GRACE, password: PASSWORD, email_verified: true }],
+        organizations: [
+          { name: 'Alpha', memberships: [{ email: GRACE }] },
+          { name: 'Beta', memberships: [{ email: GRACE }] },
+        ],
+      },
+    });
+  });
+
+  afterAll(async () => {
+    await emulator.close();
+  });
+
+  const authenticate = (body: Record<string, unknown>) =>
+    fetch(`${emulator.url}/user_management/authenticate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ client_id: 'client_test', client_secret: emulator.apiKey, ...body }),
+    });
+
+  const exchange = async (res: Response) => {
+    const exchanged = await authenticate({
+      grant_type: 'authorization_code',
+      code: new URL(res.headers.get('location') ?? '').searchParams.get('code'),
+    });
+    expect(exchanged.status).toBe(403);
+    const selection = (await exchanged.json()) as {
+      code: string;
+      pending_authentication_token: string;
+      organizations: Array<{ id: string; name: string }>;
+    };
+    expect(selection.code).toBe('organization_selection_required');
+    return selection;
+  };
+  /** A sign-in whose exchange left the organization to choose, and the cookie it set. */
+  const signInAndDefer = async () => {
+    const signIn = await fetch(`${emulator.url}/user_management/authorize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ redirect_uri: CALLBACK, client_id: 'client_test', email: GRACE, password: PASSWORD }),
+      redirect: 'manual',
+    });
+    // Straight to the callback after the password: no organization page.
+    expect(signIn.status).toBe(302);
+    const cookie = (signIn.headers.get('set-cookie') ?? '').split(';')[0];
+    expect(cookie).toStartWith(`${BROWSER_SESSION_COOKIE}=`);
+    const selection = await exchange(signIn);
+    return { cookie, selection };
+  };
+  const select = async (selection: Awaited<ReturnType<typeof exchange>>) => {
+    const beta = selection.organizations.find((o) => o.name === 'Beta')!;
+    const selected = await authenticate({
+      grant_type: 'urn:workos:oauth:grant-type:organization-selection',
+      pending_authentication_token: selection.pending_authentication_token,
+      organization_id: beta.id,
+    });
+    expect(selected.status).toBe(200);
+    const body = (await selected.json()) as { organization_id: string; authentication_method: string };
+    expect(body.organization_id).toBe(beta.id);
+    // The password the hosted page checked, carried through the selection step.
+    expect(body.authentication_method).toBe('Password');
+  };
+  const resume = (cookie: string) =>
+    fetch(
+      `${emulator.url}/user_management/authorize?${new URLSearchParams({ redirect_uri: CALLBACK, client_id: 'client_test' })}`,
+      { redirect: 'manual', headers: { Cookie: cookie } },
+    );
+
+  it('links the browser to the session the organization-selection grant starts', async () => {
+    const { cookie, selection } = await signInAndDefer();
+    await select(selection);
+
+    // The browser stays signed in: the next authorize from it skips the form, and its code
+    // leaves the organization to the exchange again.
+    const resumed = await resume(cookie);
+    expect(resumed.status).toBe(302);
+    await exchange(resumed);
+  });
+
+  it('does not link a sign-in whose organization was chosen after the life of its code', async () => {
+    const { cookie, selection } = await signInAndDefer();
+    const key = `${STORE_KEY_PREFIXES.browserSession}${cookie.split('=')[1]}`;
+    const record = emulator.store.getData<Record<string, unknown>>(key)!;
+    emulator.store.setData(key, { ...record, expires_at: new Date(Date.now() - 1000).toISOString() });
+    await select(selection);
+
+    const resumed = await resume(cookie);
+    expect(resumed.status).toBe(200);
+    expect(await resumed.text()).toContain('name="email"');
+  });
+});
+
 describe('Hosted sign-in browser session when off', () => {
   it('sets no cookie: the auto-redirect signs in without a form to skip', async () => {
     const emulator = await createEmulator({ port: 0, seed: { users: [{ email: ADA }] } });

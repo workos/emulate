@@ -4700,6 +4700,116 @@ describe('AuthKit interactive auth', () => {
     expect(ws.authCodes.findOneBy('code', code)?.organization_id).toBe(chosen.id);
   });
 
+  describe('with --skip-organization-selection', () => {
+    beforeEach(() => {
+      store.setData(STORE_KEYS.interactiveSkipOrganizationSelection, true);
+    });
+
+    const signIn = (email: string, extra: Record<string, string> = {}) =>
+      app.request('/user_management/authorize', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ redirect_uri: 'http://localhost:3000/callback', email, ...extra }),
+      });
+
+    it('mints a code with no organization instead of serving the selection page', async () => {
+      const ws = getWorkOSStore(store);
+      const user = seedUser(ws, 'deferred@test.com');
+      joinOrg(user.id, 'Acme');
+      joinOrg(user.id, 'Beta');
+
+      const res = await signIn('deferred@test.com');
+
+      expect(res.status).toBe(302);
+      const code = new URL(res.headers.get('location')!).searchParams.get('code')!;
+      expect(ws.authCodes.findOneBy('code', code)?.organization_id).toBeNull();
+    });
+
+    it('leaves the choice to the exchange, which the organization-selection grant then finishes', async () => {
+      const ws = getWorkOSStore(store);
+      const user = seedUser(ws, 'chooser@test.com');
+      const acme = joinOrg(user.id, 'Acme');
+      const beta = joinOrg(user.id, 'Beta');
+
+      const code = new URL((await signIn('chooser@test.com')).headers.get('location')!).searchParams.get('code')!;
+      const exchanged = await redeem(code);
+
+      // What a headless sign-in of the same user gets: the client chooses.
+      expect(exchanged.status).toBe(403);
+      const selection = await json(exchanged);
+      expect(selection.code).toBe('organization_selection_required');
+      expect(selection.organizations.map((o: { id: string }) => o.id).sort()).toEqual([acme.id, beta.id].sort());
+
+      const selected = await app.request('/user_management/authenticate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          client_id: 'client_test',
+          client_secret: 'sk_test_auth',
+          grant_type: 'urn:workos:oauth:grant-type:organization-selection',
+          pending_authentication_token: selection.pending_authentication_token,
+          organization_id: beta.id,
+        }),
+      });
+      expect(selected.status).toBe(200);
+      expect((await json(selected)).organization_id).toBe(beta.id);
+    });
+
+    it('still honors an organization_id the caller pre-selected, and still refuses one the user is not in', async () => {
+      const ws = getWorkOSStore(store);
+      const user = seedUser(ws, 'preselected@test.com');
+      const chosen = joinOrg(user.id, 'Chosen');
+      joinOrg(user.id, 'Other');
+      const outside = createOrg('Outside');
+
+      const scoped = await signIn('preselected@test.com', { organization_id: chosen.id });
+      expect(scoped.status).toBe(302);
+      const code = new URL(scoped.headers.get('location')!).searchParams.get('code')!;
+      expect(ws.authCodes.findOneBy('code', code)?.organization_id).toBe(chosen.id);
+
+      const refused = await signIn('preselected@test.com', { organization_id: outside.id });
+      expect(refused.status).toBe(400);
+      expect((await json(refused)).code).toBe('invalid_request');
+    });
+
+    it('signs a single-organization user into that organization at the exchange, and one in none into none, as before', async () => {
+      const ws = getWorkOSStore(store);
+      const user = seedUser(ws, 'only-one@test.com');
+      const only = joinOrg(user.id, 'Only');
+      seedUser(ws, 'no-org@test.com');
+
+      const code = new URL((await signIn('only-one@test.com')).headers.get('location')!).searchParams.get('code')!;
+      const res = await redeem(code);
+      expect(res.status).toBe(200);
+      expect((await json(res)).organization_id).toBe(only.id);
+
+      const unscoped = new URL((await signIn('no-org@test.com')).headers.get('location')!).searchParams.get('code')!;
+      const none = await redeem(unscoped);
+      expect(none.status).toBe(200);
+      expect((await json(none)).organization_id).toBeNull();
+    });
+
+    it('leaves out a deactivated membership, so one active organization is chosen at the exchange', async () => {
+      const ws = getWorkOSStore(store);
+      const user = seedUser(ws, 'lapsed@test.com');
+      const active = joinOrg(user.id, 'Active');
+      ws.organizationMemberships.insert({
+        object: 'organization_membership',
+        organization_id: createOrg('Lapsed').id,
+        user_id: user.id,
+        role: { slug: 'member' },
+        status: 'inactive',
+        external_id: null,
+        metadata: {},
+      });
+
+      const code = new URL((await signIn('lapsed@test.com')).headers.get('location')!).searchParams.get('code')!;
+      const res = await redeem(code);
+      expect(res.status).toBe(200);
+      expect((await json(res)).organization_id).toBe(active.id);
+    });
+  });
+
   it('GET /user_management/authorize pre-fills login_hint', async () => {
     const res = await app.request(
       '/user_management/authorize?redirect_uri=http://localhost:3000/callback&login_hint=bob@test.com',
