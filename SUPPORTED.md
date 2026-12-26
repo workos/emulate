@@ -21,7 +21,7 @@ in [Seed data](docs/seeding.md).
 
 <!-- gen:supported:begin -->
 
-The emulator implements **213 of 308** endpoints in the WorkOS OpenAPI spec (`@workos/openapi-spec@0.231.0`) (**69.2%**).
+The emulator implements **213 of 309** endpoints in the WorkOS OpenAPI spec (`@workos/openapi-spec@0.232.0`) (**68.9%**).
 
 | Feature                                                               | Read     | Write    | Set up                         |
 | --------------------------------------------------------------------- | -------- | -------- | ------------------------------ |
@@ -40,7 +40,7 @@ The emulator implements **213 of 308** endpoints in the WorkOS OpenAPI spec (`@w
 | [Feature Flags](docs/behavior.md#feature-flags)                       | ✅ 4/4   | ✅ 4/4   | ✅ seed `featureFlags`         |
 | [API Keys](docs/behavior.md#api-keys)                                 | ✅ 2/2   | ✅ 5/5   | ✅ seed `apiKeys`              |
 | [Pipes / Connected Apps](docs/behavior.md#pipes--connected-apps)      | ⚠️ 3/8   | ⚠️ 9/20  | ✅ seed `connectedAccounts`    |
-| [Applications](docs/behavior.md#applications)                         | ✅ 5/5   | ✅ 8/8   | ✅ seed `connectApplications`  |
+| [Applications](docs/behavior.md#applications)                         | ✅ 5/5   | ⚠️ 8/9   | ✅ seed `connectApplications`  |
 | [JWT Templates](docs/behavior.md#jwt-templates)                       | ✅ 1/1   | ✅ 1/1   | ✅ seed `jwtTemplate`          |
 | [Webhooks](docs/behavior.md#webhooks)                                 | ✅ 2/2   | ✅ 3/3   | ✅ seed `webhookEndpoints`     |
 | [Events](docs/behavior.md#events)                                     | ✅ 1/1   | —        | ✅ automatic                   |

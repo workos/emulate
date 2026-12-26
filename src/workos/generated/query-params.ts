@@ -419,6 +419,7 @@ export const QUERY_PARAMETERS = {
   'POST /user_management/users/{id}/email_verification/send': [],
   'POST /user_management/users/{userId}/api_keys': [],
   'POST /user_management/users/{user_id}/connected_accounts/{slug}': ['organization_id'],
+  'POST /user_management/users/{user_id}/pending_auths/revoke': [],
   'POST /user_management/users/{userlandUserId}/auth_factors': [],
   'POST /user_management/waitlist_entries/{id}/approve': [],
   'POST /user_management/waitlist_entries/{id}/deny': [],
