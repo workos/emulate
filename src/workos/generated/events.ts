@@ -62,6 +62,7 @@ export const EVENTS = {
   connectionSamlCertificateRenewalRequired: 'connection.saml_certificate_renewal_required',
   connectionSamlCertificateRenewed: 'connection.saml_certificate_renewed',
   connectionSamlCertificateReplaced: 'connection.saml_certificate_replaced',
+  connectionSamlCertificateRetired: 'connection.saml_certificate_retired',
   dsyncActivated: 'dsync.activated',
   dsyncDeleted: 'dsync.deleted',
   dsyncGroupCreated: 'dsync.group.created',
@@ -214,6 +215,7 @@ export const SUBSCRIBABLE_EVENTS: readonly WorkOSEventName[] = [
   'connection.saml_certificate_renewal_required',
   'connection.saml_certificate_renewed',
   'connection.saml_certificate_replaced',
+  'connection.saml_certificate_retired',
   'dsync.activated',
   'dsync.deleted',
   'dsync.group.created',
@@ -709,6 +711,7 @@ export const EVENT_DATA_REQUIREMENTS: Record<string, { type?: string; status?: s
     'connection.saml_certificate_renewal_required': { required: ['connection', 'certificate', 'days_until_expiry'] },
     'connection.saml_certificate_renewed': { required: ['connection', 'certificate', 'renewed_at'] },
     'connection.saml_certificate_replaced': { required: ['connection', 'certificate', 'replaced_at'] },
+    'connection.saml_certificate_retired': { required: ['connection', 'certificate', 'retired_at'] },
     'dsync.activated': {
       required: ['object', 'id', 'type', 'state', 'name', 'created_at', 'updated_at', 'external_key', 'domains'],
     },
