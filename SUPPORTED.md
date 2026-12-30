@@ -21,7 +21,7 @@ in [Seed data](docs/seeding.md).
 
 <!-- gen:supported:begin -->
 
-The emulator implements **213 of 309** endpoints in the WorkOS OpenAPI spec (`@workos/openapi-spec@0.244.0`) (**68.9%**).
+The emulator implements **213 of 309** endpoints in the WorkOS OpenAPI spec (`@workos/openapi-spec@0.245.0`) (**68.9%**).
 
 | Feature                                                               | Read     | Write    | Set up                         |
 | --------------------------------------------------------------------- | -------- | -------- | ------------------------------ |
