@@ -762,10 +762,10 @@ failed constraint per field, the 400 body every one.
 | `order` not `normal`, `desc` or `asc`   | `order must be one of the following values: normal, desc, asc` |
 
 A `limit` that is not a number fails all three, so the 400 body lists three lines and a 422 body
-`limit must not be less than 1`. `order=normal` is accepted. It pages like `desc` here, while
-production's `normal` puts the next page in `before` and reads `after` as "newer than"; that gap
-is not closed by this check. Routes outside the table, Vault's list among them, keep clamping the
-value as before. What a route makes of its other declared parameters' values is that route's own
+`limit must not be less than 1`. `order=normal` lists newest first, like `desc`, with the cursors
+the other way around: `before` holds the next, older page and `after` reads as "newer than". A
+request without `order` pages like `desc` here, while the spec gives most lists the default
+`normal`. Routes outside the table, Vault's list among them, keep clamping the value as before. What a route makes of its other declared parameters' values is that route's own
 behavior.
 
 | Feature                  | Routes that refuse unknown query parameters                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |

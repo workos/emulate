@@ -14,6 +14,7 @@ export {
   cursorPaginate,
   type CursorPaginationOptions,
   type CursorPaginatedResult,
+  type PaginationOrder,
 } from './pagination.js';
 export { JWTManager, type JWTPayload, type SigningKeyOptions } from './jwt.js';
 export { createServer, type ServerOptions } from './server.js';

@@ -107,6 +107,34 @@ describe('cursorPaginate', () => {
     expect(back1.list_metadata).toEqual(p1.list_metadata);
   });
 
+  it('lists newest first with the cursors the other way around when order is normal', () => {
+    const items = makeItems(5);
+    const opts = { limit: 2, order: 'normal' as const };
+    const names = (r: { data: { name: string }[] }) => r.data.map((i) => i.name);
+
+    // `before` leads to older items
+    const p1 = cursorPaginate(items, opts);
+    expect(names(p1)).toEqual(['item-5', 'item-4']);
+    expect(p1.list_metadata).toEqual({ before: 'item_0004', after: null });
+
+    const p2 = cursorPaginate(items, { ...opts, before: p1.list_metadata.before! });
+    expect(names(p2)).toEqual(['item-3', 'item-2']);
+    expect(p2.list_metadata).toEqual({ before: 'item_0002', after: 'item_0003' });
+
+    const p3 = cursorPaginate(items, { ...opts, before: p2.list_metadata.before! });
+    expect(names(p3)).toEqual(['item-1']);
+    expect(p3.list_metadata).toEqual({ before: null, after: 'item_0001' });
+
+    // `after` leads back to newer ones, starting with the page next to the cursor
+    const back2 = cursorPaginate(items, { ...opts, after: p3.list_metadata.after! });
+    expect(names(back2)).toEqual(names(p2));
+    expect(back2.list_metadata).toEqual(p2.list_metadata);
+
+    const back1 = cursorPaginate(items, { ...opts, after: back2.list_metadata.after! });
+    expect(names(back1)).toEqual(names(p1));
+    expect(back1.list_metadata).toEqual(p1.list_metadata);
+  });
+
   it('applies filter before pagination', () => {
     const result = cursorPaginate(makeItems(20), {
       filter: (item) => parseInt(item.name.split('-')[1]) % 2 === 0,

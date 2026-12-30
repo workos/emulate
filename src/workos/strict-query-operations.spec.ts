@@ -138,11 +138,20 @@ describe('Unknown query parameters', () => {
     expect(await normal.text()).not.toContain(message);
   });
 
-  it('pages a list with order=normal', async () => {
-    await req('/organizations', { method: 'POST', body: JSON.stringify({ name: 'Acme' }) });
-    const res = await req('/organizations?order=normal&limit=1');
-    expect(res.status).toBe(200);
-    expect((await json(res)).data).toHaveLength(1);
+  it('pages a list with order=normal from newest to oldest through before', async () => {
+    const ids: string[] = [];
+    for (const name of ['Oldest', 'Middle', 'Newest']) {
+      ids.push((await json(await req('/organizations', { method: 'POST', body: JSON.stringify({ name }) }))).id);
+    }
+    const [oldest, middle, newest] = ids;
+
+    const page = await json(await req('/organizations?order=normal&limit=2'));
+    expect(page.data.map((org: any) => org.id)).toEqual([newest, middle]);
+    expect(page.list_metadata).toEqual({ before: middle, after: null });
+
+    const next = await json(await req(`/organizations?order=normal&limit=2&before=${middle}`));
+    expect(next.data.map((org: any) => org.id)).toEqual([oldest]);
+    expect(next.list_metadata).toEqual({ before: null, after: oldest });
   });
 
   it.each(rules.map((rule) => [rule.method, rule.path, rule.allowed] as const))(
