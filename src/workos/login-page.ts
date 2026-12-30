@@ -47,6 +47,16 @@ export interface DeviceVerifyPageOptions {
   message: string;
 }
 
+const BASE_STYLE = `
+    :root{color-scheme:light dark;--bg:#f5f5f5;--card:#fff;--shadow:0 2px 8px rgba(0,0,0,.1);--fg:#111827;--muted:#6b7280;--border:#e5e7eb;--hover:#f9fafb;--chevron:#9ca3af;--input-bg:#fff;--input-border:#d1d5db;--accent:#6366f1;--accent-hover:#4f46e5;--focus-ring:rgba(99,102,241,.1);--notice-bg:#eef2ff;--notice-border:#c7d2fe;--notice-fg:#3730a3;--error-bg:#fef2f2;--error-border:#fecaca;--error-fg:#b91c1c;--error-input-border:#f87171}
+    @media (prefers-color-scheme:dark){:root{--bg:#0b0b0f;--card:#18181b;--shadow:0 2px 8px rgba(0,0,0,.6),0 0 0 1px #27272a;--fg:#f3f4f6;--muted:#9ca3af;--border:#27272a;--hover:#27272a;--chevron:#71717a;--input-bg:#09090b;--input-border:#3f3f46;--focus-ring:rgba(99,102,241,.25);--notice-bg:#1e1b4b;--notice-border:#3730a3;--notice-fg:#c7d2fe;--error-bg:#450a0a;--error-border:#7f1d1d;--error-fg:#fca5a5}}
+    *{margin:0;padding:0;box-sizing:border-box}
+    body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--fg);display:flex;justify-content:center;align-items:center;min-height:100vh}
+    .card{background:var(--card);border-radius:8px;padding:40px;width:400px;box-shadow:var(--shadow)}
+    .badge{display:inline-block;background:var(--accent);color:#fff;font-size:11px;font-weight:600;padding:3px 8px;border-radius:4px;margin-bottom:16px;letter-spacing:.5px}
+    h1{font-size:22px;font-weight:600;margin-bottom:8px}
+    .sub{color:var(--muted);font-size:14px}`;
+
 // The emulator auto-approves device authorization with the first seeded user, so this page is a
 // static confirmation rather than a user_code entry form. It matches the login page styling so a
 // CLI that opens verification_uri in a browser lands on something that looks like WorkOS.
@@ -57,14 +67,10 @@ export function renderDeviceVerifyPage(options: DeviceVerifyPageOptions): string
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>${esc(title)} — WorkOS Emulate</title>
-  <style>
-    *{margin:0;padding:0;box-sizing:border-box}
-    body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#f5f5f5;display:flex;justify-content:center;align-items:center;min-height:100vh}
-    .card{background:#fff;border-radius:8px;padding:40px;width:400px;box-shadow:0 2px 8px rgba(0,0,0,.1)}
-    .badge{display:inline-block;background:#6366f1;color:#fff;font-size:11px;font-weight:600;padding:3px 8px;border-radius:4px;margin-bottom:16px;letter-spacing:.5px}
-    h1{font-size:22px;font-weight:600;margin-bottom:8px}
-    .sub{color:#6b7280;font-size:14px;line-height:1.5}
+  <style>${BASE_STYLE}
+    .sub{line-height:1.5}
   </style>
 </head>
 <body>
@@ -132,35 +138,31 @@ ${accounts
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>${esc(title)} — WorkOS Emulate</title>
-  <style>
-    *{margin:0;padding:0;box-sizing:border-box}
-    body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#f5f5f5;display:flex;justify-content:center;align-items:center;min-height:100vh}
-    .card{background:#fff;border-radius:8px;padding:40px;width:400px;box-shadow:0 2px 8px rgba(0,0,0,.1)}
-    .badge{display:inline-block;background:#6366f1;color:#fff;font-size:11px;font-weight:600;padding:3px 8px;border-radius:4px;margin-bottom:16px;letter-spacing:.5px}
-    h1{font-size:22px;font-weight:600;margin-bottom:8px}
-    .sub{color:#6b7280;font-size:14px;margin-bottom:24px}
-    .notice{background:#eef2ff;border:1px solid #c7d2fe;color:#3730a3;border-radius:6px;padding:10px 12px;font-size:13px;margin-bottom:16px}
+  <style>${BASE_STYLE}
+    .sub{margin-bottom:24px}
+    .notice{background:var(--notice-bg);border:1px solid var(--notice-border);color:var(--notice-fg);border-radius:6px;padding:10px 12px;font-size:13px;margin-bottom:16px}
     label{display:block;font-size:14px;font-weight:500;margin-bottom:6px}
-    input[type="email"]{width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:6px;font-size:14px;outline:none}
-    input[type="email"]:focus{border-color:#6366f1;box-shadow:0 0 0 3px rgba(99,102,241,.1)}
-    button{width:100%;padding:10px;background:#6366f1;color:#fff;border:none;border-radius:6px;font-size:14px;font-weight:500;cursor:pointer;margin-top:16px}
-    button:hover{background:#4f46e5}
-    .accounts{margin-top:24px;border-top:1px solid #e5e7eb;padding-top:16px}
-    .accounts summary{cursor:pointer;font-size:13px;color:#6b7280;list-style:none}
+    input[type="email"]{width:100%;padding:10px 12px;border:1px solid var(--input-border);border-radius:6px;background:var(--input-bg);color:var(--fg);font-size:14px;outline:none}
+    input[type="email"]:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--focus-ring)}
+    button{width:100%;padding:10px;background:var(--accent);color:#fff;border:none;border-radius:6px;font-size:14px;font-weight:500;cursor:pointer;margin-top:16px}
+    button:hover{background:var(--accent-hover)}
+    .accounts{margin-top:24px;border-top:1px solid var(--border);padding-top:16px}
+    .accounts summary{cursor:pointer;font-size:13px;color:var(--muted);list-style:none}
     .accounts summary::-webkit-details-marker{display:none}
     .accounts summary::before{content:"\\203A";display:inline-block;margin-right:6px;transition:transform .15s}
     .accounts[open] summary::before{transform:rotate(90deg)}
-    .accounts summary:hover{color:#111827}
-    .account-list{margin-top:12px;max-height:220px;overflow-y:auto;border:1px solid #e5e7eb;border-radius:6px}
-    .account{display:flex;align-items:center;justify-content:space-between;width:100%;padding:10px 14px;background:#fff;border:none;border-bottom:1px solid #e5e7eb;text-align:left;cursor:pointer;margin-top:0}
+    .accounts summary:hover{color:var(--fg)}
+    .account-list{margin-top:12px;max-height:220px;overflow-y:auto;border:1px solid var(--border);border-radius:6px}
+    .account{display:flex;align-items:center;justify-content:space-between;width:100%;padding:10px 14px;background:var(--card);border:none;border-bottom:1px solid var(--border);text-align:left;cursor:pointer;margin-top:0}
     .account:last-child{border-bottom:none}
-    .account:hover{background:#f9fafb}
-    .account:focus-visible{outline:2px solid #6366f1;outline-offset:-2px}
+    .account:hover{background:var(--hover)}
+    .account:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
     .who{display:flex;flex-direction:column;gap:2px}
-    .name{font-size:14px;font-weight:500;color:#111827}
-    .email{font-size:12px;color:#6b7280}
-    .chevron{color:#9ca3af;font-size:18px;line-height:1}
+    .name{font-size:14px;font-weight:500;color:var(--fg)}
+    .email{font-size:12px;color:var(--muted)}
+    .chevron{color:var(--chevron);font-size:18px;line-height:1}
   </style>
 </head>
 <body>
@@ -210,20 +212,16 @@ export function renderOrganizationSelectPage(options: OrganizationSelectPageOpti
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>Select an organization — WorkOS Emulate</title>
-  <style>
-    *{margin:0;padding:0;box-sizing:border-box}
-    body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#f5f5f5;display:flex;justify-content:center;align-items:center;min-height:100vh}
-    .card{background:#fff;border-radius:8px;padding:40px;width:400px;box-shadow:0 2px 8px rgba(0,0,0,.1)}
-    .badge{display:inline-block;background:#6366f1;color:#fff;font-size:11px;font-weight:600;padding:3px 8px;border-radius:4px;margin-bottom:16px;letter-spacing:.5px}
-    h1{font-size:22px;font-weight:600;margin-bottom:8px}
-    .sub{color:#6b7280;font-size:14px;margin-bottom:24px}
-    .orgs{border:1px solid #e5e7eb;border-radius:6px;overflow:hidden}
-    .org{display:flex;align-items:center;justify-content:space-between;width:100%;padding:14px 16px;background:#fff;border:none;border-bottom:1px solid #e5e7eb;font-size:14px;color:#111827;text-align:left;cursor:pointer}
+  <style>${BASE_STYLE}
+    .sub{margin-bottom:24px}
+    .orgs{border:1px solid var(--border);border-radius:6px;overflow:hidden}
+    .org{display:flex;align-items:center;justify-content:space-between;width:100%;padding:14px 16px;background:var(--card);border:none;border-bottom:1px solid var(--border);font-size:14px;color:var(--fg);text-align:left;cursor:pointer}
     .org:last-child{border-bottom:none}
-    .org:hover{background:#f9fafb}
-    .org:focus-visible{outline:2px solid #6366f1;outline-offset:-2px}
-    .chevron{color:#9ca3af;font-size:18px;line-height:1}
+    .org:hover{background:var(--hover)}
+    .org:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+    .chevron{color:var(--chevron);font-size:18px;line-height:1}
   </style>
 </head>
 <body>
@@ -289,6 +287,7 @@ export function renderPasswordPage(options: PasswordPageOptions): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>Enter your password — WorkOS Emulate</title>
   <style>${STEP_PAGE_STYLE}
   </style>
@@ -335,6 +334,7 @@ export function renderConnectPage(options: ConnectPageOptions): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>Connect ${esc(slug)} — WorkOS Emulate</title>
   <style>${STEP_PAGE_STYLE}
   </style>
@@ -386,6 +386,7 @@ export function renderCodePage(options: CodePageOptions): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>${esc(title)} — WorkOS Emulate</title>
   <style>${STEP_PAGE_STYLE}
   </style>
@@ -408,23 +409,18 @@ export function renderCodePage(options: CodePageOptions): string {
 }
 
 /** The styles every page after the email shares: one card, one field, one button, a way back. */
-const STEP_PAGE_STYLE = `
-    *{margin:0;padding:0;box-sizing:border-box}
-    body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#f5f5f5;display:flex;justify-content:center;align-items:center;min-height:100vh}
-    .card{background:#fff;border-radius:8px;padding:40px;width:400px;box-shadow:0 2px 8px rgba(0,0,0,.1)}
-    .badge{display:inline-block;background:#6366f1;color:#fff;font-size:11px;font-weight:600;padding:3px 8px;border-radius:4px;margin-bottom:16px;letter-spacing:.5px}
-    h1{font-size:22px;font-weight:600;margin-bottom:8px}
-    .sub{color:#6b7280;font-size:14px;margin-bottom:24px}
-    .sub strong{color:#111827;font-weight:500}
-    .error{background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;border-radius:6px;padding:10px 12px;font-size:13px;margin-bottom:16px}
+const STEP_PAGE_STYLE = `${BASE_STYLE}
+    .sub{margin-bottom:24px}
+    .sub strong{color:var(--fg);font-weight:500}
+    .error{background:var(--error-bg);border:1px solid var(--error-border);color:var(--error-fg);border-radius:6px;padding:10px 12px;font-size:13px;margin-bottom:16px}
     label{display:block;font-size:14px;font-weight:500;margin-bottom:6px}
-    .field{width:100%;padding:10px 12px;border:1px solid #d1d5db;border-radius:6px;font-size:14px;outline:none}
-    .field:focus{border-color:#6366f1;box-shadow:0 0 0 3px rgba(99,102,241,.1)}
-    .field[aria-invalid="true"]{border-color:#f87171}
-    button{width:100%;padding:10px;background:#6366f1;color:#fff;border:none;border-radius:6px;font-size:14px;font-weight:500;cursor:pointer;margin-top:16px}
-    button:hover{background:#4f46e5}
-    .switch{display:block;margin-top:20px;font-size:13px;color:#6b7280;text-align:center;text-decoration:none}
-    .switch:hover{color:#111827;text-decoration:underline}
+    .field{width:100%;padding:10px 12px;border:1px solid var(--input-border);border-radius:6px;background:var(--input-bg);color:var(--fg);font-size:14px;outline:none}
+    .field:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--focus-ring)}
+    .field[aria-invalid="true"]{border-color:var(--error-input-border)}
+    button{width:100%;padding:10px;background:var(--accent);color:#fff;border:none;border-radius:6px;font-size:14px;font-weight:500;cursor:pointer;margin-top:16px}
+    button:hover{background:var(--accent-hover)}
+    .switch{display:block;margin-top:20px;font-size:13px;color:var(--muted);text-align:center;text-decoration:none}
+    .switch:hover{color:var(--fg);text-decoration:underline}
     label.next{margin-top:16px}`;
 
 export interface ResetPasswordPageOptions {
@@ -452,6 +448,7 @@ export function renderResetPasswordPage(options: ResetPasswordPageOptions): stri
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>Reset your password — WorkOS Emulate</title>
   <style>${STEP_PAGE_STYLE}
   </style>
@@ -494,6 +491,7 @@ export function renderRequestResetPage(options: RequestResetPageOptions): string
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>Reset your password — WorkOS Emulate</title>
   <style>${STEP_PAGE_STYLE}
   </style>
@@ -531,6 +529,7 @@ export function renderMessagePage(options: MessagePageOptions): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
   <title>${esc(title)} — WorkOS Emulate</title>
   <style>${STEP_PAGE_STYLE}
   </style>
