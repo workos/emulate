@@ -160,6 +160,9 @@ export function organizationRoutes(ctx: RouteContext): void {
       }
       updates.external_id = externalId;
     }
+    if ('stripe_customer_id' in body) {
+      updates.stripe_customer_id = body.stripe_customer_id as string | null;
+    }
     if ('metadata' in body) {
       const metadata = mergeMetadata(org.metadata, body.metadata);
       if (metadata !== undefined) updates.metadata = metadata;

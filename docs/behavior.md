@@ -10,6 +10,8 @@ emulator knowingly differs. Which routes exist is in SUPPORTED.md; how data gets
 
 `external_id` is unique across organizations: `400 external_id_already_used` on create and update.
 
+`stripe_customer_id` is set with `PUT /organizations/{id}`. Responses and events leave it out while it is not set.
+
 `DELETE /organizations/{id}` answers `202` with the text body `Accepted`, as production does when it queues the deletion; the emulator has removed the organization by the time it answers.
 
 ### Metadata

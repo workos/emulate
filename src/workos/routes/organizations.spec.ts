@@ -103,6 +103,19 @@ describe('Organization routes', () => {
     expect((await json(res)).name).toBe('New Name');
   });
 
+  it('sets the Stripe customer id on update and keeps it on later updates', async () => {
+    const { id } = await json(await req('/organizations', { method: 'POST', body: JSON.stringify({ name: 'Acme' }) }));
+    const put = async (body: Record<string, unknown>) =>
+      json(await req(`/organizations/${id}`, { method: 'PUT', body: JSON.stringify(body) }));
+
+    expect((await put({ stripe_customer_id: 'cus_123' })).stripe_customer_id).toBe('cus_123');
+    expect((await json(await req(`/organizations/${id}`))).stripe_customer_id).toBe('cus_123');
+    expect((await put({ name: 'Acme Inc' })).stripe_customer_id).toBe('cus_123');
+
+    const events = await json(await req('/events?events[]=organization.updated'));
+    expect(events.data.map((e: any) => e.data.stripe_customer_id)).toEqual(['cus_123', 'cus_123']);
+  });
+
   it('deletes an org and cascades', async () => {
     const createRes = await req('/organizations', {
       method: 'POST',
