@@ -1226,6 +1226,55 @@ describe('AuthKit OAuth server, interactive hosted sign-in', () => {
     });
     expect(replay.status).toBe(400);
   });
+
+  it('keeps the organization page under skipOrganizationSelection, since /oauth2/token cannot ask', async () => {
+    emulator = await createEmulator({
+      port: 0,
+      interactiveAuth: { skipOrganizationSelection: true },
+      seed: {
+        users: [{ email: 'multi@acme.test' }],
+        organizations: [
+          { name: 'Alpha', memberships: [{ email: 'multi@acme.test' }] },
+          { name: 'Beta', memberships: [{ email: 'multi@acme.test' }] },
+        ],
+      },
+    });
+    const reg = (await (
+      await fetch(`${emulator.url}/oauth2/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          client_name: 'Test client',
+          redirect_uris: [callback],
+          token_endpoint_auth_method: 'none',
+        }),
+      })
+    ).json()) as { client_id: string };
+    const { challenge } = pkce();
+    const authorize = await fetch(
+      `${emulator.url}/oauth2/authorize?${new URLSearchParams({
+        response_type: 'code',
+        client_id: reg.client_id,
+        redirect_uri: callback,
+        code_challenge: challenge,
+        code_challenge_method: 'S256',
+        state: 'st',
+      })}`,
+      { redirect: 'manual' },
+    );
+    const requestId = new URL(authorize.headers.get('location')!).searchParams.get('connect_request')!;
+
+    const submit = await fetch(`${emulator.url}/user_management/authorize`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ connect_request: requestId, email: 'multi@acme.test' }),
+    });
+
+    // A code without an organization would start a session scoped to none at /oauth2/token.
+    expect(submit.status).toBe(200);
+    expect(await submit.text()).toContain('Select an organization');
+  });
 });
 
 describe('AuthKit OAuth server, registered grant types and revoked grants', () => {

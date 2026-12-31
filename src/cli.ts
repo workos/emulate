@@ -28,6 +28,7 @@ interface CliArgs {
   interactivePassword: boolean;
   hideAccounts: boolean;
   rememberBrowser: boolean;
+  skipOrganizationSelection: boolean;
   validateConfig: boolean;
 }
 
@@ -88,6 +89,11 @@ Options:
   --remember-browser  Keep a browser signed in after an AuthKit login, so its next authorize
                       request skips the form until the session ends, as hosted AuthKit does
                       (implies --interactive)
+  --skip-organization-selection
+                      Leave the organization page out of the AuthKit sign-in, so a user in
+                      several organizations gets a code with no organization and its exchange
+                      answers organization_selection_required, as a headless sign-in does
+                      (implies --interactive)
   --validate-config   Validate seed config file without starting server
   --json              Print startup details as JSON
   --version, -v       Print the installed version
@@ -105,6 +111,8 @@ Environment:
                                          Same as --webhook-max-retry-delay-ms
   WORKOS_EMULATE_HIDE_ACCOUNTS=1         Same as --hide-accounts
   WORKOS_EMULATE_REMEMBER_BROWSER=1      Same as --remember-browser
+  WORKOS_EMULATE_SKIP_ORGANIZATION_SELECTION=1
+                                         Same as --skip-organization-selection
   NO_UPDATE_NOTIFIER=1                   Disable update checks
   WORKOS_EMULATE_DISABLE_UPDATE_CHECK=1  Disable update checks
 `);
@@ -120,6 +128,7 @@ function parseArgs(argv: string[]): CliArgs {
     interactivePassword: false,
     hideAccounts: false,
     rememberBrowser: false,
+    skipOrganizationSelection: false,
     validateConfig: false,
   };
 
@@ -163,6 +172,12 @@ function parseArgs(argv: string[]): CliArgs {
     if (arg === '--remember-browser') {
       parsed.interactive = true;
       parsed.rememberBrowser = true;
+      continue;
+    }
+
+    if (arg === '--skip-organization-selection') {
+      parsed.interactive = true;
+      parsed.skipOrganizationSelection = true;
       continue;
     }
 
@@ -410,6 +425,8 @@ async function main(): Promise<void> {
   const hideAccounts = argv.hideAccounts || isEnabledEnvironmentValue(process.env.WORKOS_EMULATE_HIDE_ACCOUNTS);
   const rememberBrowser =
     argv.rememberBrowser || isEnabledEnvironmentValue(process.env.WORKOS_EMULATE_REMEMBER_BROWSER);
+  const skipOrganizationSelection =
+    argv.skipOrganizationSelection || isEnabledEnvironmentValue(process.env.WORKOS_EMULATE_SKIP_ORGANIZATION_SELECTION);
 
   const emulator = await createEmulator({
     port: argv.port,
@@ -425,8 +442,8 @@ async function main(): Promise<void> {
         ? { maxRetries: webhookMaxRetries, maxDelayMs: webhookMaxRetryDelayMs }
         : undefined,
     interactiveAuth:
-      argv.interactive || hideAccounts || rememberBrowser
-        ? { password: argv.interactivePassword, hideAccounts, rememberBrowser }
+      argv.interactive || hideAccounts || rememberBrowser || skipOrganizationSelection
+        ? { password: argv.interactivePassword, hideAccounts, rememberBrowser, skipOrganizationSelection }
         : false,
   });
 

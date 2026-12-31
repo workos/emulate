@@ -2,24 +2,25 @@ import type { Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { generateId, type Store } from '../core/index.js';
 import { STORE_KEY_PREFIXES } from './constants.js';
-import { expiresIn, isExpired } from './helpers.js';
+import { isExpired } from './helpers.js';
 import type { WorkOSStore } from './store.js';
 import type { WorkOSUser } from './entities.js';
 
 /**
  * Hosted AuthKit remembers the browser that signed in: a later authorize request from it skips
  * the sign-in form and returns a code at once, until the session ends. The emulator keeps that
- * memory in a cookie on its own host, linked to each WorkOS session that an exchange of its codes
- * starts. Hosted AuthKit revokes the browser's sign-in when a session that came from it is
- * revoked, so a logout or a revoke of any linked session ends it here too.
+ * memory in a cookie on its own host, linked to each WorkOS session that a sign-in from it starts,
+ * at the exchange of its code or at the organization-selection grant after that. Hosted AuthKit
+ * revokes the browser's sign-in when a session that came from it is revoked, so a logout or a
+ * revoke of any linked session ends it here too.
  */
 export const BROWSER_SESSION_COOKIE = 'wos_emulate_authkit_session';
 
 interface BrowserSession {
   user_id: string;
-  /** Each session that an exchange of this browser's codes started; empty until the first exchange. */
+  /** Each session that a sign-in from this browser started; empty until the first is linked. */
   session_ids: string[];
-  /** How long an unexchanged sign-in is kept: the life of the code it minted. */
+  /** How long an unlinked sign-in is kept and can still be linked: the life of the code it minted. */
   expires_at: string;
   /** How the browser signed in, 'Password' or null, which a resumed sign-in reports again. */
   auth_method: string | null;
@@ -36,7 +37,7 @@ const key = (token: string) => `${STORE_KEY_PREFIXES.browserSession}${token}`;
 export function startBrowserSession(
   store: Store,
   ws: WorkOSStore,
-  input: { userId: string; resumed: string | null; authMethod: string | null },
+  input: { userId: string; resumed: string | null; authMethod: string | null; expiresAt: string },
 ): string {
   const { userId, resumed } = input;
   store.deleteDataByPrefix(STORE_KEY_PREFIXES.browserSession, (value, entryKey) => {
@@ -49,13 +50,13 @@ export function startBrowserSession(
   store.setData(key(token), {
     user_id: userId,
     session_ids: previous && previous.user_id === userId ? previous.session_ids : [],
-    expires_at: expiresIn(10),
+    expires_at: input.expiresAt,
     auth_method: input.authMethod ?? (previous && previous.user_id === userId ? previous.auth_method : null),
   } satisfies BrowserSession);
   return token;
 }
 
-/** Link the browser that signed in to the session its code's exchange started. */
+/** Link the browser that signed in to the session its sign-in started. */
 export function linkBrowserSession(
   store: Store,
   ws: WorkOSStore,
@@ -64,6 +65,10 @@ export function linkBrowserSession(
   const { token, userId, sessionId } = input;
   const current = store.getData<BrowserSession>(key(token));
   if (!current || current.user_id !== userId) return;
+  // A code is exchanged within its life, which this record shares, but a pending organization
+  // choice has none: a sign-in finished by the organization-selection grant after that life is
+  // not linked, as one swept since would not be.
+  if (current.session_ids.length === 0 && isExpired(current.expires_at)) return;
   // A code minted while the browser was signed in can be exchanged after one of its sessions
   // ended. The browser stays signed out: only its first sign-in, or a browser whose sessions are
   // all still live, is linked.

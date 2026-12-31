@@ -105,10 +105,11 @@ export interface EmulatorOptions {
   allowedRedirectHosts?: string[];
   /**
    * Serve login pages from the authorize endpoints instead of redirecting straight back with a
-   * code, for browser-driven tests. `true` serves the email-only page; `{ password: true }` also
-   * asks for a password after the email, as hosted AuthKit does, and `{ hideAccounts: true }`
-   * leaves the account list off the email page, and `{ rememberBrowser: true }` keeps a browser signed
-   * in after a login. See `InteractiveAuthOptions`.
+   * code, for browser-driven tests. `true` serves the email-only page. `{ password: true }` also
+   * asks for a password after the email, as hosted AuthKit does. `{ hideAccounts: true }` leaves
+   * the account list off the email page. `{ rememberBrowser: true }` keeps a browser signed in
+   * after a login. `{ skipOrganizationSelection: true }` leaves the organization choice to the
+   * code exchange. See `InteractiveAuthOptions`.
    */
   interactiveAuth?: boolean | InteractiveAuthOptions;
   /**
@@ -151,6 +152,14 @@ export interface InteractiveAuthOptions {
    * expect the login page on every request.
    */
   rememberBrowser?: boolean;
+  /**
+   * Leave the organization page out of the AuthKit sign-in. A user in several organizations gets a
+   * code with no organization, and its exchange answers `organization_selection_required`, as a
+   * headless sign-in does, so the client chooses the organization itself. A sign-in from
+   * `/oauth2/authorize` keeps the page, because `/oauth2/token` has no selection step. Off by
+   * default, because the page is what hosted AuthKit shows and what existing suites expect.
+   */
+  skipOrganizationSelection?: boolean;
 }
 
 export interface WebhookDeadLetter {
@@ -234,6 +243,9 @@ export async function createEmulator(options: EmulatorOptions = {}): Promise<Emu
       }
       if (typeof options.interactiveAuth === 'object' && options.interactiveAuth.rememberBrowser) {
         store.setData(STORE_KEYS.interactiveRememberBrowser, true);
+      }
+      if (typeof options.interactiveAuth === 'object' && options.interactiveAuth.skipOrganizationSelection) {
+        store.setData(STORE_KEYS.interactiveSkipOrganizationSelection, true);
       }
     }
     if (allowedRedirectHosts.length > 0) store.setData(STORE_KEYS.allowedRedirectHosts, allowedRedirectHosts);
