@@ -593,6 +593,14 @@ mints a signed, short-lived token, but the spec documents only the `{ token }` e
 inside are an emulator convention, and no Client GraphQL API is served for it to authenticate
 against.
 
+`POST /authkit/oauth2/complete` takes an optional `organization_id`, which becomes the token's
+`org_id` (see [Standalone Connect](seeding.md#standalone-connect)). A refused call changes nothing:
+
+| Condition                                               | Answer                                |
+| ------------------------------------------------------- | ------------------------------------- |
+| `organization_id` names no organization                 | `400 invalid_organization_id`         |
+| The user is not an active member, or does not exist yet | `400 invalid_organization_membership` |
+
 ## JWT Templates
 
 Claims render into every access token. Filters, conditionals, and loops are not supported. The

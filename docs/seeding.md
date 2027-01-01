@@ -531,14 +531,25 @@ connectApplications:
 4. Exchange the code at `POST /oauth2/token` with `grant_type=authorization_code`, `code`, the exact
    original `redirect_uri`, `client_id`, and `client_secret` (form-encoded or JSON; Basic credentials
    also work). Codes expire after ten minutes and are consumed on exchange. The response contains
-   an access token, `token_type`, `expires_in`, and `scope`. Its JWT `sub` is the AuthKit user ID;
-   `aud` is the application's `audience`, falling back to its `client_id`.
+   an access token, `token_type`, `expires_in`, and `scope`. Its claims:
+
+   | Claim       | Value                                                                                           |
+   | ----------- | ----------------------------------------------------------------------------------------------- |
+   | `sub`       | The `user.id` passed to the completion call (the user's `external_id`), not the AuthKit user ID |
+   | `client_id` | The application that asked for the token                                                        |
+   | `sid`       | A consent ID. No AuthKit session exists behind it, and each exchange gets a new one             |
+   | `org_id`    | The completion call's `organization_id`, else the user's only active organization, else absent  |
+   | `aud`       | The application's `audience`, falling back to its `client_id`                                   |
+
+   Production asks a user in several organizations to pick one. The emulator has no picker, so pass
+   `organization_id` to get an `org_id` for them.
 
 Reusing a completed ID returns `400 external_auth_session_already_completed`; unknown or expired IDs
 return `404 external_auth_not_found`. Missing required fields return `422`, malformed email returns `400 invalid_email`,
 and an email owned by another user returns `400 email_not_available` (including on updates). A failed
 validation does not consume the session. Browser redemption of an incomplete or already redeemed ID
-returns `404`.
+returns `404`. What the optional `organization_id` refuses is in
+[Applications](behavior.md#applications).
 
 `login_url` can also be set on `POST /connect/applications`, but is not included in API application
 responses. Both browser destinations must pass the emulator's redirect-host policy (localhost by

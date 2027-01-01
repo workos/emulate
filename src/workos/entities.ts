@@ -225,6 +225,8 @@ export interface WorkOSExternalAuthSession extends Entity {
   completed_at: string | null;
   redeemed_at: string | null;
   user_id: string | null;
+  /** The organization the completion call bound the authorization to, when it named one. */
+  organization_id: string | null;
 }
 
 /**
