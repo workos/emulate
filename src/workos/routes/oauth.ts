@@ -27,7 +27,7 @@ import { createConnectAuthorizeRequest } from '../connect-authorize-request.js';
 import { STORE_KEYS } from '../constants.js';
 import { renderOAuthErrorPage } from '../login-page.js';
 import type { EventBus } from '../event-bus.js';
-import type { WorkOSConnectApplication, WorkOSSession, WorkOSUser } from '../entities.js';
+import type { WorkOSAuthorizationCode, WorkOSConnectApplication, WorkOSSession, WorkOSUser } from '../entities.js';
 
 /**
  * Connect token exchange (OAuth 2.0 `client_credentials` and `authorization_code`).
@@ -239,6 +239,7 @@ export function oauthRoutes(ctx: RouteContext): void {
         completed_at: null,
         redeemed_at: null,
         user_id: null,
+        organization_id: null,
       });
       login.searchParams.set('external_auth_id', session.id);
       return c.redirect(login.toString(), 302);
@@ -468,6 +469,21 @@ export function oauthRoutes(ctx: RouteContext): void {
     return match.uri;
   };
 
+  /**
+   * The organization a code's token is scoped to, by the same rule as the authenticate grant: the
+   * code's own organization when the sign-in chose one and the membership still stands, else the
+   * user's only one. A user in several who chose none gets an unscoped token, since there is no page
+   * to ask on this hop.
+   */
+  const resolveOrganizationId = (authCode: WorkOSAuthorizationCode): string | null => {
+    const organizations = activeOrganizationsFor(ws, authCode.user_id);
+    if (authCode.organization_id) {
+      if (!organizations.some((o) => o.id === authCode.organization_id)) throw new OauthApiError(400, 'invalid_grant');
+      return authCode.organization_id;
+    }
+    return organizations.length === 1 ? organizations[0].id : null;
+  };
+
   app.post('/oauth2/token', async (c) => {
     const { grantType, clientId, clientSecret, scope, code, redirectUri, codeVerifier, refreshToken, resource } =
       await readTokenParams(c);
@@ -629,14 +645,7 @@ export function oauthRoutes(ctx: RouteContext): void {
         const granted = grantableScopes(application, authCode.connect.scope);
         const bound = bindResource(authCode.connect.resource, resource);
         const user = ws.users.get(authCode.user_id)!;
-
-        // Same organization rule as the authenticate grant: the code's own organization when the
-        // sign-in chose one and the membership still stands, else the user's only one. A user in
-        // several who chose none gets an unscoped token — there is no page to ask on this hop.
-        let organizationId = authCode.organization_id;
-        const organizations = activeOrganizationsFor(ws, user.id);
-        if (organizationId && !organizations.some((o) => o.id === organizationId)) throw invalidGrant();
-        if (!organizationId && organizations.length === 1) organizationId = organizations[0].id;
+        const organizationId = resolveOrganizationId(authCode);
 
         ws.authCodes.delete(authCode.id);
         const session = startSession(c, user, organizationId, authCode);
@@ -654,14 +663,20 @@ export function oauthRoutes(ctx: RouteContext): void {
         }
       } else {
         // Minimal Standalone Connect exchange: no refresh token, id_token, or PKCE.
+        // `sub` is the external ID the application passed to the completion API, and `sid` names
+        // the consent rather than an AuthKit session, which this sign-in does not start.
         const granted = narrowM2mScope(application, scope);
+        const user = ws.users.get(authCode.user_id)!;
+        const organizationId = resolveOrganizationId(authCode);
         response = {
           access_token: jwt.sign(
             {
-              sub: authCode.user_id,
+              sub: user.external_id ?? user.id,
+              sid: generateId('application_consent'),
+              client_id: application.client_id,
               aud: application.audience ?? application.client_id,
               jti: generateUlid(),
-              org_id: application.organization_id ?? undefined,
+              org_id: organizationId ?? undefined,
               scope: granted.join(' '),
             },
             { expiresIn: TOKEN_TTL_SECONDS },

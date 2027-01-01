@@ -61,15 +61,15 @@ describe('Standalone Connect', () => {
     expect(id).toMatch(/^ext_auth_[0-9A-HJKMNP-TV-Z]{26}$/);
     return id;
   };
-  const complete = (id: string, input: Record<string, unknown> = user) =>
+  const complete = (id: string, input: Record<string, unknown> = user, extra: Record<string, unknown> = {}) =>
     server.app.request('/authkit/oauth2/complete', {
       method: 'POST',
       headers,
-      body: JSON.stringify({ external_auth_id: id, user: input }),
+      body: JSON.stringify({ external_auth_id: id, user: input, ...extra }),
     });
-  const issueCode = async () => {
+  const issueCode = async (extra: Record<string, unknown> = {}) => {
     const id = await mint();
-    const res = await complete(id);
+    const res = await complete(id, user, extra);
     expect(res.status).toBe(200);
     const { redirect_uri } = await json(res);
     const redirect = await server.app.request(redirect_uri);
@@ -89,6 +89,25 @@ describe('Standalone Connect', () => {
         ...overrides,
       }),
     });
+
+  const claimsFor = async (extra: Record<string, unknown> = {}) => {
+    const { callbackUrl } = await issueCode(extra);
+    const res = await exchange(callbackUrl.searchParams.get('code')!);
+    expect(res.status).toBe(200);
+    return server.jwt.verify((await json(res)).access_token);
+  };
+  const post = async (path: string, body: Record<string, unknown>) =>
+    json(await server.app.request(path, { method: 'POST', headers, body: JSON.stringify(body) }));
+  /** An active membership in a new organization for the user the completion call signs in. */
+  const createMember = async (organizationName: string) => {
+    const existing = ws.users.findOneBy('external_id', user.id);
+    const member = existing ?? (await post('/user_management/users', { email: user.email, external_id: user.id }));
+    const organization = await post('/organizations', { name: organizationName });
+    return post('/user_management/organization_memberships', {
+      user_id: member.id,
+      organization_id: organization.id,
+    });
+  };
 
   it('finishes authorize → login → complete → callback → signed access token', async () => {
     const { id, callbackUrl } = await issueCode();
@@ -110,7 +129,11 @@ describe('Standalone Connect', () => {
     expect(token.refresh_token).toBeUndefined();
     expect(token.id_token).toBeUndefined();
     const claims = server.jwt.verify(token.access_token);
-    expect(claims.sub).toBe(created.id);
+    expect(claims.sub).toBe(user.id);
+    expect(claims.client_id).toBe('client_standalone');
+    expect(claims.sid).toMatch(/^application_consent_[0-9A-HJKMNP-TV-Z]{26}$/);
+    expect(claims.org_id).toBeUndefined();
+    expect(ws.sessions.all()).toHaveLength(0);
     expect(claims.aud).toBe('https://api.example.test');
     expect(claims.iss).toBe(baseUrl);
     expect(claims.scope).toBe('profile email');
@@ -119,6 +142,61 @@ describe('Standalone Connect', () => {
     const replay = await exchange(code);
     expect(replay.status).toBe(400);
     expect((await json(replay)).error).toBe('invalid_grant');
+  });
+
+  it('scopes the token to the organization named at completion', async () => {
+    await createMember('Alpha');
+    const beta = await createMember('Beta');
+    const claims = await claimsFor({ organization_id: beta.organization_id });
+    expect(claims.org_id).toBe(beta.organization_id);
+  });
+
+  it("falls back to the user's only organization, and to none when there are several", async () => {
+    const alpha = await createMember('Alpha');
+    expect((await claimsFor()).org_id).toBe(alpha.organization_id);
+    await createMember('Beta');
+    expect((await claimsFor()).org_id).toBeUndefined();
+  });
+
+  it('omits org_id for a user with no organization, whichever one owns the application', async () => {
+    const owner = await post('/organizations', { name: 'Partner' });
+    const application = ws.connectApplications.findOneBy('client_id', 'client_standalone')!;
+    ws.connectApplications.update(application.id, { organization_id: owner.id });
+    expect((await claimsFor()).org_id).toBeUndefined();
+  });
+
+  it('rejects an organization the user is not an active member of without updating the user', async () => {
+    const member = await createMember('Alpha');
+    const other = await post('/organizations', { name: 'Other' });
+    const id = await mint();
+    for (const [organizationId, code] of [
+      [other.id, 'invalid_organization_membership'],
+      ['org_unknown', 'invalid_organization_id'],
+    ]) {
+      const res = await complete(id, { ...user, first_name: 'Changed' }, { organization_id: organizationId });
+      expect(res.status).toBe(400);
+      expect((await json(res)).code).toBe(code);
+    }
+    expect(ws.users.get(member.user_id)?.first_name).toBeNull();
+    expect(ws.externalAuthSessions.get(id)?.completed_at).toBeNull();
+    expect((await complete(id, user, { organization_id: member.organization_id })).status).toBe(200);
+  });
+
+  it('rejects an organization for a user it would have to create', async () => {
+    const organization = await post('/organizations', { name: 'Alpha' });
+    const res = await complete(await mint(), user, { organization_id: organization.id });
+    expect(res.status).toBe(400);
+    expect((await json(res)).code).toBe('invalid_organization_membership');
+    expect(ws.users.findOneBy('external_id', user.id)).toBeUndefined();
+  });
+
+  it('rejects a code whose organization membership has ended', async () => {
+    const member = await createMember('Alpha');
+    const { callbackUrl } = await issueCode({ organization_id: member.organization_id });
+    ws.organizationMemberships.delete(member.id);
+    const res = await exchange(callbackUrl.searchParams.get('code')!);
+    expect(res.status).toBe(400);
+    expect((await json(res)).error).toBe('invalid_grant');
   });
 
   it('requires API-key authentication for server-side completion', async () => {
@@ -158,7 +236,7 @@ describe('Standalone Connect', () => {
     expect(ws.users.findOneBy('external_id', user.id)).toBeUndefined();
   });
 
-  it('requires external_auth_id and user.id/email with 422, including wrong JSON types', async () => {
+  it('requires external_auth_id and user.id/email with 422, and refuses wrong JSON types', async () => {
     const id = await mint();
     for (const body of [
       {},
@@ -169,6 +247,8 @@ describe('Standalone Connect', () => {
       { external_auth_id: id, user: { id: user.id } },
       { external_auth_id: id, user: { ...user, id: 123 } },
       { external_auth_id: id, user: { ...user, email: ' ' } },
+      { external_auth_id: id, user, organization_id: 123 },
+      { external_auth_id: id, user, organization_id: null },
     ]) {
       const res = await server.app.request('/authkit/oauth2/complete', {
         method: 'POST',
@@ -399,7 +479,7 @@ describe('Standalone Connect', () => {
     }
     const tokenRes = await exchange(code);
     expect(tokenRes.status).toBe(200);
-    expect(server.jwt.verify((await json(tokenRes)).access_token).sub).toBe(record.user_id);
+    expect(server.jwt.verify((await json(tokenRes)).access_token).sub).toBe(user.id);
     expect(ws.authCodes.findOneBy('code', code)).toBeUndefined();
   });
 

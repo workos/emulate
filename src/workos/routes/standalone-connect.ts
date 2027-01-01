@@ -1,5 +1,6 @@
 import { type RouteContext, WorkOSApiError, generateId, parseJsonBody, validationError } from '../../core/index.js';
 import {
+  activeOrganizationsFor,
   assertAllowedRedirectUri,
   emailsMatch,
   expiresIn,
@@ -65,6 +66,11 @@ export function standaloneConnectRoutes(ctx: RouteContext): void {
       profile.metadata = input.metadata as Record<string, string>;
     }
 
+    const organizationId = body.organization_id;
+    if (organizationId !== undefined && typeof organizationId !== 'string') {
+      throw validationError('organization_id must be a string', [{ field: 'organization_id', code: 'invalid' }]);
+    }
+
     const session = ws.externalAuthSessions.get(externalAuthId);
     if (!session || isExpired(session.expires_at)) throw externalAuthNotFound(externalAuthId);
     if (session.completed_at) {
@@ -79,6 +85,20 @@ export function standaloneConnectRoutes(ctx: RouteContext): void {
     const emailOwner = findUserByEmail(ws, email);
     if (emailOwner && emailOwner.id !== existing?.id) {
       throw new WorkOSApiError(400, 'Email belongs to another user', 'email_not_available');
+    }
+    // The spec gives these two codes but not their messages. Checked before the user is written, so a
+    // refused call changes nothing and leaves the session for a retry.
+    if (organizationId !== undefined) {
+      if (!ws.organizations.get(organizationId)) {
+        throw new WorkOSApiError(400, 'Invalid organization ID', 'invalid_organization_id');
+      }
+      if (!existing || !activeOrganizationsFor(ws, existing.id).some((o) => o.id === organizationId)) {
+        throw new WorkOSApiError(
+          400,
+          'User is not an active member of the organization',
+          'invalid_organization_membership',
+        );
+      }
     }
     // An email change clears the password resets, as for PUT /user_management/users/{id}.
     if (existing && !emailsMatch(existing.email, email)) ws.passwordResets.deleteBy('user_id', existing.id);
@@ -101,7 +121,11 @@ export function standaloneConnectRoutes(ctx: RouteContext): void {
           impersonator: null,
           ...profile,
         });
-    ws.externalAuthSessions.update(session.id, { user_id: user.id, completed_at: new Date().toISOString() });
+    ws.externalAuthSessions.update(session.id, {
+      user_id: user.id,
+      organization_id: organizationId ?? null,
+      completed_at: new Date().toISOString(),
+    });
 
     // Read baseUrl at request time so an ephemeral-port server returns its bound address.
     const redirect = new URL(`${ctx.baseUrl}/oauth2/authorize/complete`);
@@ -126,7 +150,7 @@ export function standaloneConnectRoutes(ctx: RouteContext): void {
     const redirect = new URL(session.redirect_uri);
     const authCode = ws.authCodes.insert({
       user_id: session.user_id,
-      organization_id: null,
+      organization_id: session.organization_id,
       code: generateId('auth_code'),
       redirect_uri: session.redirect_uri,
       client_id: session.client_id,
